@@ -205,7 +205,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const num = n => Number(n||0).toLocaleString('en-US',{maximumFractionDigits:0});
 const num2 = n => Number(n||0).toLocaleString('en-US',{maximumFractionDigits:2});
 const thb = n => '฿'+num(n);
-const H = {'X-Requested-With':'tqm-hub','Content-Type':'application/json'};
+const H = {'X-Requested-With':'salesforce','Content-Type':'application/json'};
 async function api(path,method='GET',body){
   const r = await fetch(path,{method,headers:H,body:body?JSON.stringify(body):undefined});
   let d=null; try{d=await r.json()}catch{} return {status:r.status,data:d};
@@ -1106,7 +1106,7 @@ function iwSummaryHtml(rep,final){
 function iwBind(){
   const S=IW, root=$('#adm');
   const f=$('#iwFile'); if(f) f.onchange=async()=>{const file=f.files[0]; if(!file) return; S.busy=true;$('#iwMsg').textContent='กำลังอ่านไฟล์…';
-    const buf=await file.arrayBuffer(); let r,d=null; try{r=await fetch('/api/admin/import/upload',{method:'POST',headers:{'X-Requested-With':'tqm-hub','Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(file.name)},body:buf}); try{d=await r.json()}catch{}}catch{r={status:0}}
+    const buf=await file.arrayBuffer(); let r,d=null; try{r=await fetch('/api/admin/import/upload',{method:'POST',headers:{'X-Requested-With':'salesforce','Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(file.name)},body:buf}); try{d=await r.json()}catch{}}catch{r={status:0}}
     S.busy=false; if(r.status===200){const ins=await api('/api/prospects/meta'); S.insurers=ins.status===200?(ins.data.insurers||[]):[]; Object.assign(S,{sid:d.sessionId,fileName:d.fileName,sheets:d.sheets,step:2,mapping:{},insMap:{},ownMap:{},report:null,result:null,headerRow:0,prev:null,sheet:(d.sheets.find(s=>s.kindGuess)||d.sheets[0]||{}).name||''}); const g=d.sheets.find(s=>s.name===S.sheet); S.kind=g&&g.kindGuess==='budget'?'target':'prospect'; iwRender()} else {$('#iwMsg').style.color='var(--bad)';$('#iwMsg').textContent=(d&&d.error)||'อัปโหลดไม่สำเร็จ'}};
   root.onclick=async e=>{const d=e.target.dataset;
     if(d.rb){ if(!confirm('ย้อนการนำเข้า batch #'+d.rb+' ? (ลบเฉพาะแถวของ batch นี้ ถ้ายังไม่ถูกแก้ต่อ)')) return; const r=await api('/api/admin/import/batches/'+d.rb+'/rollback','POST',{}); if(r.status===200){admToast(`ย้อนแล้ว: ลบ ${r.data.removed} คืนค่าเดิม ${r.data.restored}`); S.batches=null; S.sample=0; if(S.step===9) IW=iwNew(); adminImport()} else {admToast(r.data?.error||'ย้อนไม่สำเร็จ','bad'); const m=$('#iwErr'); if(m) m.textContent=r.data?.error||''} return}
