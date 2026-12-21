@@ -1,0 +1,102 @@
+// Sales Force on Supabase -- ตัวแปลงคำเรียก /api/* ของหน้าเว็บเดิม ไปเป็นการเรียก Supabase (Auth + ฟังก์ชัน api_* ในฐานข้อมูล)
+// หน้าเว็บ (index.html) ยังเรียก fetch('/api/...') เหมือนเดิมทุกอย่าง ตัวนี้ดักไว้แล้วส่งต่อให้ Supabase
+// กติกาสิทธิ์ทั้งหมดตรวจในฐานข้อมูล (ดู sql/*.sql) ไม่ใช่ที่ไฟล์นี้
+(function () {
+  'use strict';
+  const cfg = window.SF_CONFIG || {};
+  const realFetch = window.fetch.bind(window);
+  const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  const configured = cfg.url && cfg.anonKey && !/YOUR-/.test(cfg.url + cfg.anonKey);
+  if (!configured || !window.supabase) {
+    const why = !window.supabase ? 'โหลดไลบรารี Supabase ไม่สำเร็จ' : 'ยังไม่ได้ตั้งค่า Supabase ในไฟล์ config.js';
+    window.fetch = (u, o) => (String(u).startsWith('/api/') ? Promise.resolve(json(503, { error: why })) : realFetch(u, o));
+    return;
+  }
+  const sb = window.supabase.createClient(cfg.url, cfg.anonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'sf-auth', detectSessionInUrl: false } });
+  window.__sb = sb;
+
+  // ชื่อผู้ใช้ -> อีเมลภายใน (hex ของ UTF-8 รองรับภาษาไทย) ต้องตรงกับ public._email_for ในฐานข้อมูล
+  const hex = s => Array.from(new TextEncoder().encode(s)).map(b => b.toString(16).padStart(2, '0')).join('');
+  const emailFor = un => 'u' + hex(un) + '@sf.internal';
+  const STATUS = { P0400: 400, P0401: 401, P0403: 403, P0404: 404, P0405: 403, P0409: 409, P0429: 429, '42501': 403 };
+
+  function fromErr(e) {
+    if (!e) return json(500, { error: 'เกิดข้อผิดพลาดของระบบ' });
+    if (e.code === 'PGRST301' || /jwt/i.test(e.message || '') && /expired|invalid/i.test(e.message || '')) return json(401, { error: 'หมดเวลาการเข้าสู่ระบบ กรุณาเข้าสู่ระบบใหม่' });
+    const st = STATUS[e.code];
+    if (!st) return json(e.code ? 500 : 503, { error: e.code ? 'เกิดข้อผิดพลาดของระบบ' : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' });
+    const body = { error: e.message };
+    if (e.code === 'P0405') body.mustChange = true;
+    if (e.code === '42501') body.error = 'ไม่มีสิทธิ์ใช้งาน';
+    return json(st, body);
+  }
+  async function rpc(fn, args) {
+    const { data, error } = await sb.rpc(fn, args || {});
+    if (error) return fromErr(error);
+    if (data && data._error) { const { status, message, ...rest } = data._error; return json(status, { error: message, ...rest }); }
+    return json(200, data);
+  }
+  const needSession = async () => (await sb.auth.getSession()).data.session;
+  const dec = decodeURIComponent;
+  const notYet = () => json(501, { error: 'ฟังก์ชันนี้ยังไม่ได้ย้ายมาใช้กับ Supabase (อยู่ในแผนระยะถัดไป)' });
+
+  // ตารางเส้นทาง: [method, regex, handler(match, body)]
+  const routes = [
+    ['GET', /^\/api\/demo-users$/, async () => json(200, [])],
+    ['GET', /^\/api\/me$/, async () => (await needSession()) ? rpc('api_me') : json(401, { error: 'กรุณาเข้าสู่ระบบ' })],
+    ['POST', /^\/api\/login$/, async (m, b) => {
+      const un = String(b?.username || '').trim().toLowerCase();
+      const { error } = await sb.auth.signInWithPassword({ email: emailFor(un), password: String(b?.password || '') });
+      if (error) {
+        const limited = error.status === 429 || /rate/i.test(error.code || '');
+        return json(limited ? 429 : 401, { error: limited ? 'ลองผิดหลายครั้ง กรุณารอสักครู่แล้วลองใหม่' : 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' });
+      }
+      const r = await sb.rpc('api_login_ok');
+      if (r.error) { await sb.auth.signOut(); return fromErr(r.error); }
+      return json(200, r.data);
+    }],
+    ['POST', /^\/api\/logout$/, async () => { await sb.auth.signOut(); return json(200, {}); }],
+    ['POST', /^\/api\/register$/, async (m, b) => {
+      const chk = await sb.rpc('api_register_check', { p_username: b?.username || '', p_name: b?.name || '', p_password: b?.password || '' });
+      if (chk.error) return fromErr(chk.error);
+      const { error } = await sb.auth.signUp({ email: chk.data.email, password: String(b.password), options: { data: { username: chk.data.username, name: chk.data.name } } });
+      if (error) return json(error.status === 429 ? 429 : 400, { error: error.status === 429 ? 'สมัครบ่อยเกินไป กรุณาลองใหม่ภายหลัง' : 'สมัครไม่สำเร็จ กรุณาลองใหม่' });
+      await sb.auth.signOut();   // ผู้สมัครใหม่ยังไม่ได้รับอนุมัติ ไม่ให้คง session ไว้
+      return json(200, { ok: true });
+    }],
+    ['POST', /^\/api\/me\/password$/, (m, b) => rpc('api_change_password', { p_current: b?.current || '', p_new: b?.new || '' })],
+    ['GET', /^\/api\/ui-config$/, () => rpc('api_ui_config')],
+    ['PUT', /^\/api\/admin\/ui-config$/, (m, b) => rpc('api_admin_set_ui_config', { b: b || {} })],
+    ['GET', /^\/api\/admin\/users$/, () => rpc('api_admin_users')],
+    ['PUT', /^\/api\/admin\/users\/([^/]+)$/, (m, b) => rpc('api_admin_update_user', { p_id: dec(m[1]), b: b || {} })],
+    ['POST', /^\/api\/admin\/users\/([^/]+)\/reject$/, (m) => rpc('api_admin_reject_user', { p_id: dec(m[1]) })],
+    ['POST', /^\/api\/admin\/users\/([^/]+)\/reset-password$/, (m) => rpc('api_admin_reset_password', { p_id: dec(m[1]) })],
+    ['GET', /^\/api\/admin\/teams$/, () => rpc('api_admin_teams')],
+    ['POST', /^\/api\/admin\/teams$/, (m, b) => rpc('api_admin_create_team', { b: b || {} })],
+    ['PUT', /^\/api\/admin\/teams\/([^/]+)$/, (m, b) => rpc('api_admin_update_team', { p_id: dec(m[1]), b: b || {} })],
+    ['DELETE', /^\/api\/admin\/teams\/([^/]+)$/, (m) => rpc('api_admin_delete_team', { p_id: dec(m[1]) })],
+    ['GET', /^\/api\/admin\/audit$/, () => rpc('api_admin_audit')]
+  ];
+  const PUBLIC = [/^\/api\/login$/, /^\/api\/register$/, /^\/api\/logout$/, /^\/api\/demo-users$/, /^\/api\/me$/];
+
+  window.fetch = async function (input, init) {
+    const url = typeof input === 'string' ? input : (input && input.url) || '';
+    if (!url.startsWith('/api/')) return realFetch(input, init);
+    const method = ((init && init.method) || 'GET').toUpperCase();
+    const path = url.split('?')[0];
+    let body = null;
+    if (init && typeof init.body === 'string') { try { body = JSON.parse(init.body); } catch { body = null; } }
+    try {
+      for (const [mt, re, h] of routes) {
+        if (mt !== method) continue;
+        const m = path.match(re);
+        if (!m) continue;
+        if (!PUBLIC.some(p => p.test(path)) && !(await needSession())) return json(401, { error: 'กรุณาเข้าสู่ระบบ' });
+        return await h(m, body);
+      }
+      return notYet();
+    } catch (e) {
+      return json(503, { error: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาลองใหม่' });
+    }
+  };
+})();

@@ -1,0 +1,9 @@
+# ไฟล์ที่ห้ามขึ้น GitHub (ข้อมูลจริง / ความลับ)
+*.xlsx
+*.xls
+state.json
+seed.json
+.env
+.env.*
+*.log
+test/*.local.*
