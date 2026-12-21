@@ -13,4 +13,14 @@ begin
     if f.proname = 'api_register_check' then execute format('grant execute on function %s to anon, authenticated', f.sig); end if;
   end loop;
 end $$;
-revoke all on public.teams, public.profiles, public.ui_config, public.audit_log from anon, authenticated;
+-- ทุกตารางและ sequence ใน public: เปิด RLS (ไม่มี policy) และถอนสิทธิ์ anon/authenticated ทั้งหมด (รวมตารางที่เพิ่มในระยะถัดไปอัตโนมัติ)
+do $$
+declare t record;
+begin
+  for t in select c.oid::regclass as rel, c.relkind from pg_class c join pg_namespace n on n.oid = c.relnamespace
+           where n.nspname = 'public' and c.relkind in ('r', 'p', 'S', 'v', 'm')
+  loop
+    execute format('revoke all on %s from public, anon, authenticated', t.rel);
+    if t.relkind in ('r', 'p') then execute format('alter table %s enable row level security', t.rel); end if;
+  end loop;
+end $$;

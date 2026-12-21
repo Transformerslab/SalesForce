@@ -40,7 +40,15 @@
   const dec = decodeURIComponent;
   const notYet = () => json(501, { error: 'ฟังก์ชันนี้ยังไม่ได้ย้ายมาใช้กับ Supabase (อยู่ในแผนระยะถัดไป)' });
 
-  // ตารางเส้นทาง: [method, regex, handler(match, body)]
+  // Export CSV: ฟังก์ชันในฐานข้อมูลคืน {filename, csv} แปลงเป็นไฟล์ให้หน้าเว็บดาวน์โหลด
+  async function csv(fn, args) {
+    const { data, error } = await sb.rpc(fn, args || {});
+    if (error) return fromErr(error);
+    if (data && data._error) { const { status, message, ...rest } = data._error; return json(status, { error: message, ...rest }); }
+    return new Response(data.csv, { status: 200, headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="' + (data.filename || 'export.csv') + '"' } });
+  }
+
+  // ตารางเส้นทาง: [method, regex, handler(match, body, query)]  query = พารามิเตอร์หลัง ? เป็น object
   const routes = [
     ['GET', /^\/api\/demo-users$/, async () => json(200, [])],
     ['GET', /^\/api\/me$/, async () => (await needSession()) ? rpc('api_me') : json(401, { error: 'กรุณาเข้าสู่ระบบ' })],
@@ -75,7 +83,17 @@
     ['POST', /^\/api\/admin\/teams$/, (m, b) => rpc('api_admin_create_team', { b: b || {} })],
     ['PUT', /^\/api\/admin\/teams\/([^/]+)$/, (m, b) => rpc('api_admin_update_team', { p_id: dec(m[1]), b: b || {} })],
     ['DELETE', /^\/api\/admin\/teams\/([^/]+)$/, (m) => rpc('api_admin_delete_team', { p_id: dec(m[1]) })],
-    ['GET', /^\/api\/admin\/audit$/, () => rpc('api_admin_audit')]
+    ['GET', /^\/api\/admin\/audit$/, () => rpc('api_admin_audit')],
+    // ---- Prospect (ระยะที่ 2) ----
+    ['GET', /^\/api\/prospects\/meta$/, () => rpc('api_prospects_meta')],
+    ['GET', /^\/api\/prospects\/today$/, () => rpc('api_prospects_today')],
+    ['GET', /^\/api\/prospects\/dashboard$/, (m, b, q) => rpc('api_prospects_dashboard', { q })],
+    ['GET', /^\/api\/prospects\/check-duplicate$/, (m, b, q) => rpc('api_prospects_check_duplicate', { q })],
+    ['GET', /^\/api\/prospects\/export\.csv$/, (m, b, q) => csv('api_prospects_export', { q })],
+    ['GET', /^\/api\/prospects$/, (m, b, q) => rpc('api_prospects', { q })],
+    ['POST', /^\/api\/prospects$/, (m, b) => rpc('api_prospect_create', { b: b || {} })],
+    ['PUT', /^\/api\/prospects\/([^/]+)$/, (m, b) => rpc('api_prospect_update', { p_id: dec(m[1]), b: b || {} })],
+    ['DELETE', /^\/api\/prospects\/([^/]+)$/, (m) => rpc('api_prospect_delete', { p_id: dec(m[1]) })]
   ];
   const PUBLIC = [/^\/api\/login$/, /^\/api\/register$/, /^\/api\/logout$/, /^\/api\/demo-users$/, /^\/api\/me$/];
 
@@ -84,6 +102,7 @@
     if (!url.startsWith('/api/')) return realFetch(input, init);
     const method = ((init && init.method) || 'GET').toUpperCase();
     const path = url.split('?')[0];
+    const query = Object.fromEntries(new URLSearchParams(url.includes('?') ? url.slice(url.indexOf('?') + 1) : ''));
     let body = null;
     if (init && typeof init.body === 'string') { try { body = JSON.parse(init.body); } catch { body = null; } }
     try {
@@ -92,7 +111,7 @@
         const m = path.match(re);
         if (!m) continue;
         if (!PUBLIC.some(p => p.test(path)) && !(await needSession())) return json(401, { error: 'กรุณาเข้าสู่ระบบ' });
-        return await h(m, body);
+        return await h(m, body, query);
       }
       return notYet();
     } catch (e) {

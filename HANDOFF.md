@@ -14,26 +14,27 @@
   - **การปฏิเสธที่ต้องบันทึก audit** (เช่นบล็อกบริษัทซ้ำ, ปฏิเสธสิทธิ์) -> `perform public._log(...)` แล้ว `return public._deny(status, 'ข้อความ', extra_jsonb)` **ห้าม raise** เพราะ raise จะย้อนธุรกรรมและ audit log ที่เพิ่งเขียนหายไป
 - ตรวจผู้ใช้ด้วย `_me()` (login/อนุมัติ/เปิดใช้งาน/ไม่ติดสถานะต้องเปลี่ยนรหัสผ่าน) และตรวจโมดูลด้วย `_module_ok(u,'prospect')`
 - ทุกครั้งที่เพิ่ม/แก้ฟังก์ชัน ต้องรัน `99_lockdown.sql` ใหม่ (ฟังก์ชัน `api_*` เปิดให้ผู้ล็อกอิน, ฟังก์ชัน `_*` ปิดจากภายนอก) แล้ว `build-sql.ps1` เพื่อสร้าง `sql/_all.sql`
-- ตัวช่วยที่ระยะถัดไปต้อง **แทนที่** (`create or replace`): `_open_deals(username)`, `_team_refs(team)`, `_team_ref_total(team)`, `_team_open_deals(team)` ตอนนี้คืนค่า 0 เพราะยังไม่มีตาราง prospects/budget
+- ตัวช่วยที่ระยะถัดไปต้อง **แทนที่** (`create or replace`): `_team_refs(team)` และ `_team_ref_total(team)` (ใน `05_prospects.sql`) ตอนนี้นับดีลและผู้ใช้จริงแล้ว แต่ `targets`/`actuals`/`history` ยังเป็น 0 รอระยะที่ 3–4 (`_open_deals`, `_team_open_deals` นับจากตาราง prospects จริงแล้ว)
+- Prospect เขียนผ่าน `_p_lock()` (advisory lock) ทุกครั้ง ฟังก์ชันใหม่ที่เพิ่ม/แก้ prospects (เช่น โอนดีล, นำเข้า Excel) ต้องเรียก `_p_lock()` ก่อนตรวจซ้ำและบันทึก
 
 ## แผนระยะที่เหลือ
-2. **Prospect**: ตาราง prospects (+ history, ฟิลด์ลูกค้าใหม่ 9 ช่อง), list/filter/today/dashboard/create/update/delete/export CSV, สิทธิ์ตามบทบาท, **กฎบล็อกบริษัทซ้ำข้ามทีม** (บังคับในฐานข้อมูล ตอนบันทึก) แล้วทำให้ `_open_deals` นับจริง
+2. ~~**Prospect**~~ **ทำแล้ว** (`sql/05_prospects.sql`, `test/phase2_test.sql`) ดู README หัวข้อ "Prospect: สิ่งที่ต่างจากระบบเดิม"
 3. **Budget**: เป้า/เป้ารายบุคคล/ยอดจริง/performance
 4. ย้ายทีมล่วงหน้า, เปลี่ยน Manager, โอนดีล, ประวัติสมาชิกทีม (แท็บ "ทีมและลูกทีม" ที่เหลือ)
 5. นำเข้า Excel: อ่านไฟล์ **ในเบราว์เซอร์** ด้วยไลบรารี (vendor ไว้ใน `web/vendor`) แล้วส่งเป็น JSON เข้าฟังก์ชัน commit ไม่อัปโหลดไฟล์ไปที่ใด
 6. เก็บงาน: สำรองข้อมูล, CSP, ทดสอบมือถือ
 
 ## แหล่งอ้างอิงของกติกาเดิม
-ตรรกะที่ต้องย้ายอยู่ใน `server.cs` ของระบบเดิม (ชุดส่งต่อ `handoff-claude-code/src/server.cs` + `HANDOFF.md` ของชุดนั้น) ให้อ่านเป็น "สเปก" แล้วเขียนเป็น SQL ที่ทำงานเท่ากัน ห้ามเดา โดยเฉพาะกติกาบล็อกบริษัทซ้ำ (`NormCo`, `DupFind`, `DupBlocks`), สิทธิ์ `CanSeeP`, การคำนวณ Forecast
+ตรรกะที่ต้องย้ายอยู่ใน `reference/server.cs` (สำเนาของระบบเดิม ใช้เป็นสเปกอ่านอย่างเดียว ไม่ได้ใช้รัน) ให้อ่านเป็น "สเปก" แล้วเขียนเป็น SQL ที่ทำงานเท่ากัน ห้ามเดา โดยเฉพาะกติกาบล็อกบริษัทซ้ำ (`NormCo`, `DupFind`, `DupBlocks`), สิทธิ์ `CanSeeP`, การคำนวณ Forecast
 **ข้อควรระวัง:** `seed.json` ในชุดเดิมมีตัวเลขเบี้ยจริง **ห้ามนำขึ้น GitHub/Claude/บริการภายนอก** ใช้ข้อมูลสมมติเท่านั้น ห้ามนำไฟล์ Excel จริงขึ้น repo
 
 ## วิธีทดสอบ (ต้องผ่านก่อนส่งทุกระยะ)
-- SQL: `test/run-tests.ps1` ใช้ Postgres ธรรมดาในเครื่อง (ไม่ต้องมี Supabase) สร้างฐาน `sf` ใหม่ทุกครั้ง รัน `test/00_stub_supabase.sql` (จำลอง `auth`) + `sql/*.sql` + `test/*_test.sql` ค่าเริ่มต้นชี้ไปที่ `%TEMP%\pgtest\x\pgsql\bin` พอร์ต 54329 ปรับด้วยพารามิเตอร์ ติดตั้ง Postgres 17 (ZIP จาก EnterpriseDB) ในเครื่องก่อน ชุดทดสอบปัจจุบัน 82 ข้อ ต้องไม่มี `FAIL`/`ERROR` เพิ่มไฟล์ `test/phaseN_test.sql` ตามรูปแบบ `phase1_test.sql` (helper `t.as_user`, `t.fails`, `t.denied`, `t.signup`)
-- หน้าเว็บ: ใช้ `test/fake-supabase.cs` (`dotnet run fake-supabase.cs -- <web> <jwt-secret> <port>`) + PostgREST ชี้ฐานทดสอบ เปิดหน้าด้วยเบราว์เซอร์ทดสอบทุกหน้าที่แตะ (หยุด PostgREST และตัวจำลองก่อนรัน `run-tests.ps1` ไม่งั้น drop ฐานข้อมูลไม่ได้) PostgREST ต้องมี PATH ชี้ `bin` ของ Postgres (ต้องการ libpq)
+- SQL: `test/run-tests.ps1` (Windows) หรือ `test/run-tests.sh` (Linux/macOS: `PSQL="psql -h 127.0.0.1 -p 54329 -U postgres" test/run-tests.sh`) ใช้ Postgres ธรรมดาในเครื่อง (ไม่ต้องมี Supabase) สร้างฐาน `sf` ใหม่ทุกครั้ง รัน `test/00_stub_supabase.sql` (จำลอง `auth`) + `sql/*.sql` + `test/*_test.sql` ค่าเริ่มต้นชี้ไปที่ `%TEMP%\pgtest\x\pgsql\bin` พอร์ต 54329 ปรับด้วยพารามิเตอร์ ติดตั้ง Postgres 17 (ZIP จาก EnterpriseDB) ในเครื่องก่อน ชุดทดสอบปัจจุบัน 218 ข้อ ต้องไม่มี `FAIL`/`ERROR` เพิ่มไฟล์ `test/phaseN_test.sql` ตามรูปแบบ `phase1_test.sql` (helper `t.as_user`, `t.fails`, `t.denied`, `t.signup`)
+- หน้าเว็บ: ใช้ `test/fake-supabase.cs` (ต้องใช้ .NET 10 SDK เพราะเป็น `dotnet run ไฟล์.cs`; บน Ubuntu 24.04 ติดตั้งด้วย `apt-get install dotnet-sdk-10.0`) (`dotnet run fake-supabase.cs -- <web> <jwt-secret> <port>`) + PostgREST ชี้ฐานทดสอบ เปิดหน้าด้วยเบราว์เซอร์ทดสอบทุกหน้าที่แตะ (หยุด PostgREST และตัวจำลองก่อนรัน `run-tests.ps1` ไม่งั้น drop ฐานข้อมูลไม่ได้) PostgREST ต้องมี PATH ชี้ `bin` ของ Postgres (ต้องการ libpq)
 - ทดสอบสิทธิ์ทุกบทบาท (anon / pending / Member / Manager / CEO) และกรณีเรียก RPC ตรงข้ามหน้าเว็บ
 
 ## สิ่งที่ยังไม่เคยตรวจกับ Supabase จริง
 ดู `README.md` หัวข้อ "สถานะ" ทดสอบตามเช็กลิสต์ข้อ 6 ทันทีที่มีโปรเจกต์จริง และ **แจ้งผลตามจริง** ถ้าอะไรไม่ผ่านหรือยังไม่ได้ทดสอบ
 
 ## คำสั่งเริ่มต้นที่แนะนำให้ใส่ใน Claude Code
-> อ่าน HANDOFF.md และ README.md ในโฟลเดอร์นี้ จากนั้นทำระยะที่ 2 (Prospect) ตามสถาปัตยกรรมและกติกาใน HANDOFF.md โดยใช้ `server.cs` เดิมเป็นสเปก เขียนชุดทดสอบ SQL เพิ่ม รันให้ผ่านทั้งหมด และทดสอบหน้าเว็บกับตัวจำลองในเครื่อง ห้ามใช้ข้อมูลจริง ห้ามเผยแพร่หรืออัปโหลดอะไรขึ้นอินเทอร์เน็ต และรายงานสิ่งที่ยังไม่ได้ทดสอบตามจริง
+> อ่าน HANDOFF.md และ README.md ในโฟลเดอร์นี้ จากนั้นทำระยะที่ 3 (Budget) ตามสถาปัตยกรรมและกติกาใน HANDOFF.md โดยใช้ `server.cs` เดิมเป็นสเปก เขียนชุดทดสอบ SQL เพิ่ม รันให้ผ่านทั้งหมด และทดสอบหน้าเว็บกับตัวจำลองในเครื่อง ห้ามใช้ข้อมูลจริง ห้ามเผยแพร่หรืออัปโหลดอะไรขึ้นอินเทอร์เน็ต และรายงานสิ่งที่ยังไม่ได้ทดสอบตามจริง

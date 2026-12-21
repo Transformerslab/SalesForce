@@ -423,7 +423,9 @@ function renderProspectList(){
   if(matchMedia('(max-width:800px)').matches && F.team==='All' && F.month==='All' && F.prob==='All' && F.status==='All' && F.products==='All' && F.sales==='All' && !F.q) $('#fbox').classList.add('collapsed');
   $('#ftoggle').onclick=()=>$('#fbox').classList.toggle('collapsed');
   $('#dueBar').onclick=e=>{const b=e.target.closest('[data-due]'); if(!b) return; F.due=b.dataset.due; page=1; loadP()};
-  if($('#exp')) $('#exp').onclick=()=>{window.location='/api/prospects/export.csv?'+qs()};
+  if($('#exp')) $('#exp').onclick=async()=>{ const r=await fetch('/api/prospects/export.csv?'+qs(),{headers:H});
+    if(!r.ok){let d=null;try{d=await r.json()}catch{} $('#listErr').textContent=d?.error||('Export ไม่สำเร็จ ('+r.status+')');return}
+    const a=document.createElement('a'); a.href=URL.createObjectURL(await r.blob()); a.download='prospects.csv'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
   loadP();
 }
 function nextCell(p){
