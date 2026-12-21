@@ -59,7 +59,7 @@ begin
   perform t.fails($q$select public._reconcile(auth.uid(), 'CEO', null, false, '2030-01')$q$, '42501', 'authenticated เรียก _reconcile ไม่ได้');
   perform t.fails($q$select nextval('public.budget_target_seq')$q$, '42501', 'authenticated ใช้ sequence ของเป้าไม่ได้');
   perform t.as_user('p3pend');
-  perform t.fails('select public.api_bgt_meta()', 'P0403', 'ผู้ที่รออนุมัติเรียก Budget ไม่ได้');
+  perform t.fails('select public.api_bgt_meta()', 'PT403', 'ผู้ที่รออนุมัติเรียก Budget ไม่ได้');
   perform t.as_user('p3nob');
   perform t.denied('select public.api_bgt_meta()', 403, 'ผู้ไม่มีสิทธิ์โมดูล budget ถูกปฏิเสธ');
   perform t.ok(t.audit_last('ACCESS') = 'budget | DENIED(module) | ', 'audit บันทึก ACCESS budget DENIED(module)');
@@ -135,25 +135,25 @@ begin
                and x->'prem' = t.m12(100) and (x->>'year')::int = 2030, 'GET เป้า: รูปแบบแถว (id/division/canEdit/updatedBy/updatedAt/prem)');
   perform t.denied($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"team":"T3B","product":"IL","biz":"NB","prem":[0,0,0,0,0,0,0,0,0,0,0,0],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]}]}')$q$, 403, 'Manager แก้เป้าทีมอื่นไม่ได้');
   perform t.ok(t.audit_last('SAVE_TARGET') = 'T3B | DENIED | ', 'audit SAVE_TARGET DENIED ระบุทีม');
-  perform t.fails_msg($q$select public.api_bgt_targets('{"year":"2050"}')$q$, 'P0400', 'ปีไม่ถูกต้อง', 'ปีนอกช่วง 2024–2040 ถูกปฏิเสธ');
-  perform t.fails_msg($q$select public.api_bgt_targets('{}')$q$, 'P0400', 'ปีไม่ถูกต้อง', 'ไม่ระบุปีถูกปฏิเสธ');
-  perform t.fails_msg($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"team":"T3A","product":"CO-OP","biz":"NB","prem":[],"comm":[]}]}')$q$, 'P0400', 'Product ไม่ถูกต้อง', 'Product นอกรายการถูกปฏิเสธ');
-  perform t.fails_msg($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"team":"T3A","product":"IL","biz":"XX","prem":[],"comm":[]}]}')$q$, 'P0400', 'NB หรือ RW', 'Business Type นอกรายการถูกปฏิเสธ');
-  perform t.fails_msg($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"team":"T3A","product":"IL","biz":"NB","prem":[1,2,3],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]}]}')$q$, 'P0400', 'ครบ 12 เดือน', 'ไม่ครบ 12 เดือนถูกปฏิเสธ');
-  perform t.fails_msg($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"team":"T3A","product":"IL","biz":"NB","prem":[-1,0,0,0,0,0,0,0,0,0,0,0],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]}]}')$q$, 'P0400', 'ต้องไม่ติดลบ', 'เป้าติดลบถูกปฏิเสธ');
-  perform t.fails_msg($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"team":"T3A","product":"IL","biz":"NB","prem":[100000000001,0,0,0,0,0,0,0,0,0,0,0],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]}]}')$q$, 'P0400', '100,000 ล้าน', 'เป้าเกิน 100,000 ล้านถูกปฏิเสธ');
-  perform t.fails_msg($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"team":"T3A","product":"IL","biz":"NB","prem":[0,0,0,0,0,0,0,0,0,0,0,"x"],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]}]}')$q$, 'P0400', 'ตัวเลข', 'เป้าที่ไม่ใช่ตัวเลขถูกปฏิเสธ');
-  perform t.fails_msg($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"team":"T3A","product":"IL","biz":"NB","prem":[0,0,0,0,0,0,0,0,0,0,0,0],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]},{"team":"T3A","product":"IL","biz":"NB","prem":[0,0,0,0,0,0,0,0,0,0,0,0],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]}]}')$q$, 'P0400', 'แถวซ้ำ: T3A (IL/NB)', 'แถวซ้ำในชุดเดียวกันถูกปฏิเสธ');
-  perform t.fails_msg($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"id":"T99999","team":"T3A","product":"IL","biz":"NB","prem":[0,0,0,0,0,0,0,0,0,0,0,0],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]}]}')$q$, 'P0404', 'ไม่พบแถวเป้า', 'id ที่ไม่มีอยู่ = 404');
-  perform t.fails_msg($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"team":"T3A","product":"Group EB","biz":"NB","prem":[0,0,0,0,0,0,0,0,0,0,0,0],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]}]}')$q$, 'P0409', 'อยู่แล้ว', 'เพิ่มแถวที่มีอยู่แล้ว (ไม่ส่ง id) = 409');
+  perform t.fails_msg($q$select public.api_bgt_targets('{"year":"2050"}')$q$, 'PT400', 'ปีไม่ถูกต้อง', 'ปีนอกช่วง 2024–2040 ถูกปฏิเสธ');
+  perform t.fails_msg($q$select public.api_bgt_targets('{}')$q$, 'PT400', 'ปีไม่ถูกต้อง', 'ไม่ระบุปีถูกปฏิเสธ');
+  perform t.fails_msg($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"team":"T3A","product":"CO-OP","biz":"NB","prem":[],"comm":[]}]}')$q$, 'PT400', 'Product ไม่ถูกต้อง', 'Product นอกรายการถูกปฏิเสธ');
+  perform t.fails_msg($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"team":"T3A","product":"IL","biz":"XX","prem":[],"comm":[]}]}')$q$, 'PT400', 'NB หรือ RW', 'Business Type นอกรายการถูกปฏิเสธ');
+  perform t.fails_msg($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"team":"T3A","product":"IL","biz":"NB","prem":[1,2,3],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]}]}')$q$, 'PT400', 'ครบ 12 เดือน', 'ไม่ครบ 12 เดือนถูกปฏิเสธ');
+  perform t.fails_msg($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"team":"T3A","product":"IL","biz":"NB","prem":[-1,0,0,0,0,0,0,0,0,0,0,0],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]}]}')$q$, 'PT400', 'ต้องไม่ติดลบ', 'เป้าติดลบถูกปฏิเสธ');
+  perform t.fails_msg($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"team":"T3A","product":"IL","biz":"NB","prem":[100000000001,0,0,0,0,0,0,0,0,0,0,0],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]}]}')$q$, 'PT400', '100,000 ล้าน', 'เป้าเกิน 100,000 ล้านถูกปฏิเสธ');
+  perform t.fails_msg($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"team":"T3A","product":"IL","biz":"NB","prem":[0,0,0,0,0,0,0,0,0,0,0,"x"],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]}]}')$q$, 'PT400', 'ตัวเลข', 'เป้าที่ไม่ใช่ตัวเลขถูกปฏิเสธ');
+  perform t.fails_msg($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"team":"T3A","product":"IL","biz":"NB","prem":[0,0,0,0,0,0,0,0,0,0,0,0],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]},{"team":"T3A","product":"IL","biz":"NB","prem":[0,0,0,0,0,0,0,0,0,0,0,0],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]}]}')$q$, 'PT400', 'แถวซ้ำ: T3A (IL/NB)', 'แถวซ้ำในชุดเดียวกันถูกปฏิเสธ');
+  perform t.fails_msg($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"id":"T99999","team":"T3A","product":"IL","biz":"NB","prem":[0,0,0,0,0,0,0,0,0,0,0,0],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]}]}')$q$, 'PT404', 'ไม่พบแถวเป้า', 'id ที่ไม่มีอยู่ = 404');
+  perform t.fails_msg($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"team":"T3A","product":"Group EB","biz":"NB","prem":[0,0,0,0,0,0,0,0,0,0,0,0],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]}]}')$q$, 'PT409', 'อยู่แล้ว', 'เพิ่มแถวที่มีอยู่แล้ว (ไม่ส่ง id) = 409');
   perform t.fails_msg(format($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"id":"%s","team":"T3A","product":"IL","biz":"RW","prem":[0,0,0,0,0,0,0,0,0,0,0,0],"comm":[0,0,0,0,0,0,0,0,0,0,0,0],"updatedAt":"%s"}]}')$q$, id_rw, at_rw),
-                      'P0400', 'แก้ Team/Product/Type', 'เปลี่ยน Product ของแถวเดิมไม่ได้');
+                      'PT400', 'แก้ Team/Product/Type', 'เปลี่ยน Product ของแถวเดิมไม่ได้');
   perform t.fails_msg(format($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"lines":[{"id":"%s","team":"T3A","product":"Group EB","biz":"RW","prem":[1,1,1,1,1,1,1,1,1,1,1,1],"comm":[0,0,0,0,0,0,0,0,0,0,0,0],"updatedAt":"2000-01-01 00:00:00.000000"}]}')$q$, id_rw),
-                      'P0409', 'ถูกแก้โดยผู้อื่นแล้ว', 'updatedAt ไม่ตรง (มีคนแก้ก่อน) = 409');
+                      'PT409', 'ถูกแก้โดยผู้อื่นแล้ว', 'updatedAt ไม่ตรง (มีคนแก้ก่อน) = 409');
   perform t.fails_msg(format($q$select public.api_bgt_targets_save('{"year":"2031"}', '{"lines":[{"id":"%s","team":"T3A","product":"Group EB","biz":"RW","prem":[1,1,1,1,1,1,1,1,1,1,1,1],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]}]}')$q$, id_rw),
-                      'P0404', 'ไม่พบแถวเป้า', 'id ของปีอื่นถือว่าไม่พบ');
+                      'PT404', 'ไม่พบแถวเป้า', 'id ของปีอื่นถือว่าไม่พบ');
   -- ทั้งชุดเป็นรายการเดียว: แถวแรกถูก แถวที่สองผิด = ไม่บันทึกอะไรเลย
-  perform t.fails('select public.api_bgt_targets_save(''{"year":"2030"}'', ''{"lines":[{"team":"T3A","product":"IL","biz":"NB","prem":[5,5,5,5,5,5,5,5,5,5,5,5],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]},{"team":"T3A","product":"IL","biz":"RW","prem":[1],"comm":[1]}]}'')', 'P0400', 'ชุดที่มีแถวผิดถูกปฏิเสธทั้งชุด');
+  perform t.fails('select public.api_bgt_targets_save(''{"year":"2030"}'', ''{"lines":[{"team":"T3A","product":"IL","biz":"NB","prem":[5,5,5,5,5,5,5,5,5,5,5,5],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]},{"team":"T3A","product":"IL","biz":"RW","prem":[1],"comm":[1]}]}'')', 'PT400', 'ชุดที่มีแถวผิดถูกปฏิเสธทั้งชุด');
   perform t.ok(jsonb_array_length(public.api_bgt_targets('{"year":"2030"}')->'lines') = 2, 'ชุดที่ผิดไม่บันทึกแถวใดเลย');
   r := public.api_bgt_targets_save('{"year":"2030"}', jsonb_build_object('lines', jsonb_build_array(
          jsonb_build_object('id', id_rw, 'team', 'T3A', 'product', 'Group EB', 'biz', 'RW', 'prem', t.m12(100), 'comm', t.m12(10), 'updatedAt', at_rw))));
@@ -173,7 +173,7 @@ begin
   r := public.api_bgt_targets('{"year":"2030"}');
   perform t.ok(jsonb_array_length(r->'lines') = 1 and r->'lines'->0->>'team' = 'T3B', 'Manager เห็นเฉพาะเป้าของทีมตัวเอง');
   id_b := r->'lines'->0->>'id';
-  perform t.fails_msg(format($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"deleteIds":["%s"]}')$q$, s), 'P0403', 'ไม่มีสิทธิ์ลบแถวนี้', 'Manager ลบเป้าของทีมอื่นไม่ได้');
+  perform t.fails_msg(format($q$select public.api_bgt_targets_save('{"year":"2030"}', '{"deleteIds":["%s"]}')$q$, s), 'PT403', 'ไม่มีสิทธิ์ลบแถวนี้', 'Manager ลบเป้าของทีมอื่นไม่ได้');
   perform t.as_user('p3ma');
   r := public.api_bgt_targets_save('{"year":"2030"}', jsonb_build_object('deleteIds', jsonb_build_array(s, 'T99999')));
   perform t.ok(r = '{"saved":0,"deleted":1}'::jsonb and t.audit_last('SAVE_TARGET') = '2030 | OK | -T3A/IL/NB', 'ลบแถวเป้า (id ที่ไม่มีอยู่ถูกข้าม)');
@@ -189,7 +189,7 @@ begin
   perform t.ok(t.audit_last('COPY_TARGET') = '2030->2031 | OK | 2 lines', 'audit COPY_TARGET');
   r := public.api_bgt_targets_copy_prev('{"year":"2031"}');
   perform t.ok(r = '{"copied":0,"skipped":2}'::jsonb, 'คัดลอกซ้ำ: ข้ามแถวที่มีอยู่แล้ว ไม่เขียนทับ');
-  perform t.fails_msg($q$select public.api_bgt_targets_copy_prev('{"year":"2033"}')$q$, 'P0400', 'ไม่มีเป้าปี 2032', 'ปีก่อนไม่มีเป้า = แจ้งข้อผิดพลาด');
+  perform t.fails_msg($q$select public.api_bgt_targets_copy_prev('{"year":"2033"}')$q$, 'PT400', 'ไม่มีเป้าปี 2032', 'ปีก่อนไม่มีเป้า = แจ้งข้อผิดพลาด');
   r := public.api_bgt_targets('{"year":"2031"}');
   perform t.ok(t.row_of(r->'lines', 'biz', 'RW')->'prem'->0 = '120'::jsonb and t.row_of(r->'lines', 'biz', 'RW')->>'updatedBy' = 'P3 Mgr A', 'แถวที่คัดลอกมีค่าเท่าปีก่อน');
 
@@ -206,15 +206,15 @@ begin
   r := public.api_bgt_ind_targets('{"year":"2030"}');
   x := t.row_of(r->'rows', 'memberId', 'p3a1'); at_a1 := x->>'updatedAt';
   perform t.ok((x->>'has')::boolean and x->'prem' = t.m12(250) and at_a1 <> '' and not (t.row_of(r->'rows', 'memberId', 'p3a2')->>'has')::boolean, 'GET เป้ารายบุคคลหลังบันทึก');
-  perform t.fails_msg($q$select public.api_bgt_ind_targets_save('{"year":"2030"}', '{"rows":[{"memberId":"p3b1","prem":[0,0,0,0,0,0,0,0,0,0,0,0],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]}]}')$q$, 'P0400', 'ไม่ใช่สมาชิกของทีมนี้', 'คนนอกทีมถูกปฏิเสธ');
-  perform t.fails_msg($q$select public.api_bgt_ind_targets_save('{"year":"2030"}', '{"rows":[{"memberId":"p3a2","prem":[-5,0,0,0,0,0,0,0,0,0,0,0],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]}]}')$q$, 'P0400', 'ตัวเลขเป้าของ P3 Sale A2', 'เป้ารายบุคคลติดลบถูกปฏิเสธ');
-  perform t.fails_msg($q$select public.api_bgt_ind_targets_save('{"year":"2030"}', '{"rows":[{"memberId":"p3a1","prem":[1,1,1,1,1,1,1,1,1,1,1,1],"comm":[0,0,0,0,0,0,0,0,0,0,0,0],"updatedAt":""}]}')$q$, 'P0409', 'ถูกแก้โดยผู้อื่นแล้ว', 'เป้ารายบุคคล: updatedAt ไม่ตรง = 409');
+  perform t.fails_msg($q$select public.api_bgt_ind_targets_save('{"year":"2030"}', '{"rows":[{"memberId":"p3b1","prem":[0,0,0,0,0,0,0,0,0,0,0,0],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]}]}')$q$, 'PT400', 'ไม่ใช่สมาชิกของทีมนี้', 'คนนอกทีมถูกปฏิเสธ');
+  perform t.fails_msg($q$select public.api_bgt_ind_targets_save('{"year":"2030"}', '{"rows":[{"memberId":"p3a2","prem":[-5,0,0,0,0,0,0,0,0,0,0,0],"comm":[0,0,0,0,0,0,0,0,0,0,0,0]}]}')$q$, 'PT400', 'ตัวเลขเป้าของ P3 Sale A2', 'เป้ารายบุคคลติดลบถูกปฏิเสธ');
+  perform t.fails_msg($q$select public.api_bgt_ind_targets_save('{"year":"2030"}', '{"rows":[{"memberId":"p3a1","prem":[1,1,1,1,1,1,1,1,1,1,1,1],"comm":[0,0,0,0,0,0,0,0,0,0,0,0],"updatedAt":""}]}')$q$, 'PT409', 'ถูกแก้โดยผู้อื่นแล้ว', 'เป้ารายบุคคล: updatedAt ไม่ตรง = 409');
   r := public.api_bgt_ind_targets_save('{"year":"2030"}', jsonb_build_object('rows', jsonb_build_array(
          jsonb_build_object('memberId', 'p3a1', 'prem', t.m12(250), 'comm', t.m12(30), 'updatedAt', at_a1))));
   perform t.ok(r = '{"saved":1}'::jsonb and t.audit_last('SAVE_IND_TARGET') = 'T3A 2030 | OK | P3 Sale A1 prem 3,000->3,000', 'แก้เป้ารายบุคคล');
   perform t.as_user('p3ceo');
-  perform t.fails_msg($q$select public.api_bgt_ind_targets('{"year":"2030"}')$q$, 'P0403', 'ไม่ระบุทีม', 'CEO ต้องระบุทีม');
-  perform t.fails_msg($q$select public.api_bgt_ind_targets('{"year":"2030","team":"T3C"}')$q$, 'P0403', 'ไม่มีสิทธิ์', 'ทีมที่ปิดแล้วดูเป้ารายบุคคลไม่ได้');
+  perform t.fails_msg($q$select public.api_bgt_ind_targets('{"year":"2030"}')$q$, 'PT403', 'ไม่ระบุทีม', 'CEO ต้องระบุทีม');
+  perform t.fails_msg($q$select public.api_bgt_ind_targets('{"year":"2030","team":"T3C"}')$q$, 'PT403', 'ไม่มีสิทธิ์', 'ทีมที่ปิดแล้วดูเป้ารายบุคคลไม่ได้');
   r := public.api_bgt_ind_targets('{"year":"2030","team":"T3B"}');
   perform t.ok(r->>'team' = 'T3B' and jsonb_array_length(r->'rows') = 3, 'CEO ดูเป้ารายบุคคลของทีมที่เลือก');
 
@@ -235,12 +235,12 @@ begin
   perform t.ok(x->'rwPrem' = 'null'::jsonb and x->>'remark' = 'ลูกค้าใหม่', 'ช่องว่าง = null (ต่างจาก 0) และตัดช่องว่างหัวท้ายของ Remark');
   perform t.ok(not (t.row_of(r->'rows', 'memberId', 'p3nob')->>'has')::boolean, 'คนที่ยังไม่บันทึก has = false');
   at_a1 := t.row_of(r->'rows', 'memberId', 'p3a1')->>'updatedAt';
-  perform t.fails_msg($q$select public.api_bgt_actuals_save('{"team":"T3A","year":2030,"month":1,"rows":[{"memberId":"p3a2","nbPrem":-10,"remark":" "}]}')$q$, 'P0400', 'ต้องระบุเหตุผลในช่อง Remark', 'ยอดติดลบต้องมี Remark');
-  perform t.fails_msg(format($q$select public.api_bgt_actuals_save('{"team":"T3A","year":2030,"month":1,"rows":[{"memberId":"p3a2","nbPrem":1,"remark":"%s"}]}')$q$, repeat('ก', 501)), 'P0400', 'Remark ยาวเกินไป', 'Remark เกิน 500 ตัวอักษร');
-  perform t.fails_msg($q$select public.api_bgt_actuals_save('{"team":"T3A","year":2030,"month":1,"rows":[{"memberId":"p3b1","nbPrem":1}]}')$q$, 'P0400', 'ไม่ใช่สมาชิกของทีมนี้', 'คนนอกทีมถูกปฏิเสธ');
-  perform t.fails_msg($q$select public.api_bgt_actuals_save('{"team":"T3A","year":2030,"month":1,"rows":[{"memberId":"p3a2","nbPrem":-100000000001,"remark":"x"}]}')$q$, 'P0400', 'ตัวเลขของ P3 Sale A2', 'ยอดติดลบเกินขอบเขตถูกปฏิเสธ');
-  perform t.fails_msg($q$select public.api_bgt_actuals_save('{"team":"T3A","year":2030,"month":13,"rows":[]}')$q$, 'P0400', 'ปี/เดือนไม่ถูกต้อง', 'เดือนนอกช่วงถูกปฏิเสธ');
-  perform t.fails_msg($q$select public.api_bgt_actuals_save('{"team":"T3A","year":2030,"month":1,"rows":[{"memberId":"p3a1","nbPrem":1,"updatedAt":""}]}')$q$, 'P0409', 'ถูกแก้โดยผู้อื่นแล้ว', 'ยอดที่มีอยู่แล้วแต่ไม่ส่ง updatedAt = 409');
+  perform t.fails_msg($q$select public.api_bgt_actuals_save('{"team":"T3A","year":2030,"month":1,"rows":[{"memberId":"p3a2","nbPrem":-10,"remark":" "}]}')$q$, 'PT400', 'ต้องระบุเหตุผลในช่อง Remark', 'ยอดติดลบต้องมี Remark');
+  perform t.fails_msg(format($q$select public.api_bgt_actuals_save('{"team":"T3A","year":2030,"month":1,"rows":[{"memberId":"p3a2","nbPrem":1,"remark":"%s"}]}')$q$, repeat('ก', 501)), 'PT400', 'Remark ยาวเกินไป', 'Remark เกิน 500 ตัวอักษร');
+  perform t.fails_msg($q$select public.api_bgt_actuals_save('{"team":"T3A","year":2030,"month":1,"rows":[{"memberId":"p3b1","nbPrem":1}]}')$q$, 'PT400', 'ไม่ใช่สมาชิกของทีมนี้', 'คนนอกทีมถูกปฏิเสธ');
+  perform t.fails_msg($q$select public.api_bgt_actuals_save('{"team":"T3A","year":2030,"month":1,"rows":[{"memberId":"p3a2","nbPrem":-100000000001,"remark":"x"}]}')$q$, 'PT400', 'ตัวเลขของ P3 Sale A2', 'ยอดติดลบเกินขอบเขตถูกปฏิเสธ');
+  perform t.fails_msg($q$select public.api_bgt_actuals_save('{"team":"T3A","year":2030,"month":13,"rows":[]}')$q$, 'PT400', 'ปี/เดือนไม่ถูกต้อง', 'เดือนนอกช่วงถูกปฏิเสธ');
+  perform t.fails_msg($q$select public.api_bgt_actuals_save('{"team":"T3A","year":2030,"month":1,"rows":[{"memberId":"p3a1","nbPrem":1,"updatedAt":""}]}')$q$, 'PT409', 'ถูกแก้โดยผู้อื่นแล้ว', 'ยอดที่มีอยู่แล้วแต่ไม่ส่ง updatedAt = 409');
   perform t.denied($q$select public.api_bgt_actuals_save('{"team":"T3B","year":2030,"month":1,"rows":[]}')$q$, 403, 'Manager บันทึกยอดทีมอื่นไม่ได้');
   perform t.ok(t.audit_last('SAVE_ACTUAL') = 'T3B | DENIED | ', 'audit SAVE_ACTUAL DENIED');
   r := public.api_bgt_actuals_save(jsonb_build_object('team', 'T3A', 'year', 2030, 'month', 1, 'rows', jsonb_build_array(
@@ -265,8 +265,8 @@ begin
   perform t.ok(r->>'team' = 'T3A' and jsonb_array_length(r->'rows') = 1 and r->'rows'->0->>'memberId' = 'p3a1' and not (r->>'canEdit')::boolean,
                'สมาชิกเห็นยอดจริงเฉพาะแถวของตัวเอง');
   perform t.as_user('p3ceo');
-  perform t.fails_msg($q$select public.api_bgt_actuals('{"year":"2030","month":"1"}')$q$, 'P0400', 'กรุณาเลือกทีม', 'CEO ต้องเลือกทีม');
-  perform t.fails_msg($q$select public.api_bgt_actuals('{"year":"2030","month":"0","team":"T3A"}')$q$, 'P0400', 'ปี/เดือนไม่ถูกต้อง', 'เดือน 0 ถูกปฏิเสธ');
+  perform t.fails_msg($q$select public.api_bgt_actuals('{"year":"2030","month":"1"}')$q$, 'PT400', 'กรุณาเลือกทีม', 'CEO ต้องเลือกทีม');
+  perform t.fails_msg($q$select public.api_bgt_actuals('{"year":"2030","month":"0","team":"T3A"}')$q$, 'PT400', 'ปี/เดือนไม่ถูกต้อง', 'เดือน 0 ถูกปฏิเสธ');
   r := public.api_bgt_actuals('{"year":"2030","month":"1","team":"T3C"}');
   perform t.ok(not (r->>'canEdit')::boolean and r->'rows' = '[]'::jsonb, 'ทีมที่ปิดแล้ว: ดูได้แต่แก้ไม่ได้');
   -- ผู้ใช้ที่ปิดบัญชี: ยังเป็นสมาชิกในเดือนที่มียอด แต่ไม่อยู่ในเดือนอื่น / ไม่อยู่ในเป้ารายบุคคล
@@ -327,8 +327,8 @@ begin
   perform t.ok(r->>'period' = 'month', 'performance: period ที่ไม่รู้จัก = month');
   perform t.denied($q$select public.api_bgt_performance('{"year":"2030","month":"1","team":"T3B"}')$q$, 403, 'Manager ดูผลงานทีมอื่นไม่ได้');
   perform t.ok(t.audit_last('VIEW_PERF') = 'T3B | DENIED | ', 'audit VIEW_PERF DENIED');
-  perform t.fails_msg($q$select public.api_bgt_performance('{"year":"2030","month":"1","team":"NOPE"}')$q$, 'P0400', 'ทีมไม่ถูกต้อง', 'ทีมที่ไม่มีอยู่ถูกปฏิเสธ');
-  perform t.fails_msg($q$select public.api_bgt_performance('{"year":"2030","month":"x"}')$q$, 'P0400', 'ปี/เดือนไม่ถูกต้อง', 'เดือนไม่ใช่ตัวเลขถูกปฏิเสธ');
+  perform t.fails_msg($q$select public.api_bgt_performance('{"year":"2030","month":"1","team":"NOPE"}')$q$, 'PT400', 'ทีมไม่ถูกต้อง', 'ทีมที่ไม่มีอยู่ถูกปฏิเสธ');
+  perform t.fails_msg($q$select public.api_bgt_performance('{"year":"2030","month":"x"}')$q$, 'PT400', 'ปี/เดือนไม่ถูกต้อง', 'เดือนไม่ใช่ตัวเลขถูกปฏิเสธ');
   -- สมาชิก: ใช้เป้ารายบุคคล และเห็นเฉพาะของตัวเอง
   perform t.as_user('p3a1');
   r := public.api_bgt_performance('{"year":"2030","month":"1","period":"month","team":"All","product":"All","biz":"All"}');
@@ -364,7 +364,7 @@ begin
     select 'A9001', 2030, 3, 'T3A', id, 'Group EB', 'NB', 1, 1, true from public.profiles where username = 'p3a1';
   perform t.as_user('p3ma');
   perform t.ok((public.api_bgt_meta()->>'sampleCount')::int = 1, 'meta: นับข้อมูลตัวอย่าง');
-  perform t.fails_msg('select public.api_bgt_clear_sample()', 'P0403', 'เฉพาะ CEO', 'Manager ล้างข้อมูลตัวอย่างไม่ได้');
+  perform t.fails_msg('select public.api_bgt_clear_sample()', 'PT403', 'เฉพาะ CEO', 'Manager ล้างข้อมูลตัวอย่างไม่ได้');
   perform t.as_user('p3ceo');
   r := public.api_bgt_clear_sample();
   perform t.ok(r = '{"actuals":1,"individualTargets":0}'::jsonb and t.audit_last('CLEAR_SAMPLE') = 'budget | OK | actual 1, individual target 0', 'CEO ล้างข้อมูลตัวอย่าง');

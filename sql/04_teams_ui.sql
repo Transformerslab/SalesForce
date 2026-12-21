@@ -45,9 +45,9 @@ begin
   u := public._me();
   if not public._module_ok(u, 'admin') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
   err := public._valid_team_name(b->>'name');
-  if err is not null then perform public._fail('P0400', err); end if;
+  if err is not null then perform public._fail('PT400', err); end if;
   v_name := btrim(b->>'name'); v_div := coalesce(b->>'division', 'TS'); v_prod := coalesce(b->>'product', 'Group EB');
-  if v_div <> all (array['TS','AC']) or v_prod <> all (array['Group EB','IL']) then perform public._fail('P0400', 'Division/Product ไม่ถูกต้อง'); end if;
+  if v_div <> all (array['TS','AC']) or v_prod <> all (array['Group EB','IL']) then perform public._fail('PT400', 'Division/Product ไม่ถูกต้อง'); end if;
   select name into dup from public.teams where upper(regexp_replace(name, '\s', '', 'g')) = upper(regexp_replace(v_name, '\s', '', 'g'));
   if dup is not null then
     perform public._log(u.username, 'TEAM_CREATE', v_name, 'DENIED(duplicate)');
@@ -67,11 +67,11 @@ begin
   u := public._me();
   if not public._module_ok(u, 'admin') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
   select * into t from public.teams where id = p_id;
-  if not found then perform public._fail('P0404', 'ไม่พบทีม'); end if;
+  if not found then perform public._fail('PT404', 'ไม่พบทีม'); end if;
   v_name := coalesce(nullif(btrim(coalesce(b->>'name', '')), ''), t.name);
   if v_name <> t.name then
     err := public._valid_team_name(v_name);
-    if err is not null then perform public._fail('P0400', err); end if;
+    if err is not null then perform public._fail('PT400', err); end if;
     if exists (select 1 from public.teams x where x.id <> t.id and upper(regexp_replace(x.name, '\s', '', 'g')) = upper(regexp_replace(v_name, '\s', '', 'g'))) then
       perform public._log(u.username, 'TEAM_RENAME', t.name, 'DENIED(duplicate)', v_name);
       return public._deny(409, 'ชื่อทีมซ้ำกับทีมอื่น (ไม่สนตัวพิมพ์และช่องว่าง)');
@@ -79,7 +79,7 @@ begin
   end if;
   v_div := coalesce(b->>'division', t.division); v_prod := coalesce(b->>'product', t.product);
   v_active := coalesce((b->>'active')::boolean, t.active);
-  if v_div <> all (array['TS','AC']) or v_prod <> all (array['Group EB','IL']) then perform public._fail('P0400', 'Division/Product ไม่ถูกต้อง'); end if;
+  if v_div <> all (array['TS','AC']) or v_prod <> all (array['Group EB','IL']) then perform public._fail('PT400', 'Division/Product ไม่ถูกต้อง'); end if;
   if t.active and not v_active then
     select count(*) into mem from public.profiles where team = t.name and not pending and active;
     od := public._team_open_deals(t.name);
@@ -106,7 +106,7 @@ begin
   u := public._me();
   if not public._module_ok(u, 'admin') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
   select * into t from public.teams where id = p_id;
-  if not found then perform public._fail('P0404', 'ไม่พบทีม'); end if;
+  if not found then perform public._fail('PT404', 'ไม่พบทีม'); end if;
   if public._team_ref_total(t.name) > 0 then
     perform public._log(u.username, 'TEAM_DELETE', t.name, 'DENIED(has data)', public._team_refs(t.name)::text);
     return public._deny(409, 'ลบทีมที่มีข้อมูลอ้างอิง (ดีล/เป้า/ยอดจริง/ประวัติสมาชิก/ผู้ใช้) ไม่ได้ — ใช้ "ปิดใช้งาน" แทน');
@@ -182,27 +182,27 @@ begin
       parts := string_to_array(kv.key, '.');
       select exists(select 1 from jsonb_array_elements(public._ui_defs()) d, jsonb_array_elements(d->'items') i
                     where d->>'group' = parts[1] and i->>0 = parts[2]) into has_item;
-      if cardinality(parts) <> 2 or not has_item then perform public._fail('P0400', 'ไม่รู้จักหัวข้อ: ' || kv.key); end if;
+      if cardinality(parts) <> 2 or not has_item then perform public._fail('PT400', 'ไม่รู้จักหัวข้อ: ' || kv.key); end if;
       t := btrim(coalesce(kv.value, ''));
       if t = '' then continue; end if;
-      if char_length(t) > 24 or t ~ '[[:cntrl:]<>]' then perform public._fail('P0400', 'ชื่อหัวข้อต้องยาว 1–24 ตัวอักษร และห้ามมี < >'); end if;
+      if char_length(t) > 24 or t ~ '[[:cntrl:]<>]' then perform public._fail('PT400', 'ชื่อหัวข้อต้องยาว 1–24 ตัวอักษร และห้ามมี < >'); end if;
       new_labels := new_labels || jsonb_build_object(kv.key, t);
     end loop;
   end if;
   for g in select * from jsonb_array_elements(public._ui_defs()) loop
     select array_agg(lower(coalesce(new_labels->>((g->>'group') || '.' || (i->>0)), i->>1))) into names from jsonb_array_elements(g->'items') i;
     if (select count(distinct x) from unnest(names) x) <> cardinality(names) then
-      perform public._fail('P0400', 'ชื่อหัวข้อซ้ำกันในกลุ่ม "' || (g->>'title') || '"');
+      perform public._fail('PT400', 'ชื่อหัวข้อซ้ำกันในกลุ่ม "' || (g->>'title') || '"');
     end if;
   end loop;
   if jsonb_typeof(b->'order') = 'object' then
     for kv in select key, value from jsonb_each(b->'order') loop
       select d into g from jsonb_array_elements(public._ui_defs()) d where d->>'group' = kv.key;
-      if g is null then perform public._fail('P0400', 'ไม่รู้จักกลุ่ม: ' || kv.key); end if;
+      if g is null then perform public._fail('PT400', 'ไม่รู้จักกลุ่ม: ' || kv.key); end if;
       ord_arr := array(select jsonb_array_elements_text(kv.value));
       keys := array(select e->>0 from jsonb_array_elements(g->'items') e);
       if cardinality(ord_arr) <> cardinality(keys) or (select count(distinct x) from unnest(ord_arr) x) <> cardinality(ord_arr) or not (ord_arr <@ keys) then
-        perform public._fail('P0400', 'ลำดับของ "' || (g->>'title') || '" ไม่ครบ/ไม่ถูกต้อง');
+        perform public._fail('PT400', 'ลำดับของ "' || (g->>'title') || '" ไม่ครบ/ไม่ถูกต้อง');
       end if;
       new_order := new_order || jsonb_build_object(kv.key, kv.value);
     end loop;

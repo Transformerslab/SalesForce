@@ -203,9 +203,9 @@ create or replace function public._jdec(v jsonb) returns numeric language plpgsq
 declare x numeric;
 begin
   if v is null or jsonb_typeof(v) = 'null' then return null; end if;
-  if jsonb_typeof(v) not in ('number', 'string') then perform public._fail('P0400', 'ข้อมูลตัวเลขไม่ถูกต้อง'); end if;
+  if jsonb_typeof(v) not in ('number', 'string') then perform public._fail('PT400', 'ข้อมูลตัวเลขไม่ถูกต้อง'); end if;
   x := public._try_num(v #>> '{}');
-  if x is null or x = 'NaN'::numeric or x in ('Infinity'::numeric, '-Infinity'::numeric) then perform public._fail('P0400', 'ข้อมูลตัวเลขไม่ถูกต้อง'); end if;
+  if x is null or x = 'NaN'::numeric or x in ('Infinity'::numeric, '-Infinity'::numeric) then perform public._fail('PT400', 'ข้อมูลตัวเลขไม่ถูกต้อง'); end if;
   return x;
 end $$;
 -- อาร์เรย์ 12 เดือน: ไม่ใช่อาร์เรย์ 12 ช่อง = null (ผู้เรียกแจ้ง "ต้องมีข้อมูลครบ 12 เดือน"), ช่องที่เป็น null = false ใน ok
@@ -233,7 +233,7 @@ end $$;
 create or replace function public._bgt_qyear(q jsonb) returns int language plpgsql immutable as $$
 declare y int := public._try_int(q->>'year');
 begin
-  if not public._bgt_year_ok(y) then perform public._fail('P0400', 'ปีไม่ถูกต้อง'); end if;
+  if not public._bgt_year_ok(y) then perform public._fail('PT400', 'ปีไม่ถูกต้อง'); end if;
   return y;
 end $$;
 
@@ -336,31 +336,31 @@ begin
         perform public._log(u.username, 'SAVE_TARGET', coalesce(v_team, '-'), 'DENIED');
         return public._deny(403, 'ไม่มีสิทธิ์แก้เป้าของทีม ' || coalesce(v_team, ''));
       end if;
-      if v_prod is null or v_prod <> all (public._bgt_products()) then perform public._fail('P0400', 'Product ไม่ถูกต้อง'); end if;
-      if v_biz is null or v_biz <> all (public._bgt_biz()) then perform public._fail('P0400', 'Business Type ต้องเป็น NB หรือ RW'); end if;
+      if v_prod is null or v_prod <> all (public._bgt_products()) then perform public._fail('PT400', 'Product ไม่ถูกต้อง'); end if;
+      if v_biz is null or v_biz <> all (public._bgt_biz()) then perform public._fail('PT400', 'Business Type ต้องเป็น NB หรือ RW'); end if;
       pr := public._jdec12(inn->'prem'); cm := public._jdec12(inn->'comm');
-      if pr is null or cm is null then perform public._fail('P0400', 'ต้องมีข้อมูลครบ 12 เดือน'); end if;
+      if pr is null or cm is null then perform public._fail('PT400', 'ต้องมีข้อมูลครบ 12 เดือน'); end if;
       if not public._bgt_nums_ok(pr || cm, false) then
-        perform public._fail('P0400', 'ตัวเลขเป้าของ ' || v_team || ' (' || v_prod || '/' || v_biz || ') ไม่ถูกต้อง (ต้องไม่ติดลบ และไม่เกิน 100,000 ล้าน)');
+        perform public._fail('PT400', 'ตัวเลขเป้าของ ' || v_team || ' (' || v_prod || '/' || v_biz || ') ไม่ถูกต้อง (ต้องไม่ติดลบ และไม่เกิน 100,000 ล้าน)');
       end if;
       k := v_team || '|' || v_prod || '|' || v_biz;
-      if k = any(seen) then perform public._fail('P0400', 'แถวซ้ำ: ' || v_team || ' (' || v_prod || '/' || v_biz || ')'); end if;
+      if k = any(seen) then perform public._fail('PT400', 'แถวซ้ำ: ' || v_team || ' (' || v_prod || '/' || v_biz || ')'); end if;
       seen := seen || k;
       v_id := coalesce(public._jstr(inn, 'id'), '');
       old := null;
       if v_id <> '' then
         select * into old from public.budget_targets where id = v_id and year = y;
-        if not found then perform public._fail('P0404', 'ไม่พบแถวเป้าที่ต้องการแก้ (อาจถูกลบแล้ว) กรุณารีเฟรช'); end if;
+        if not found then perform public._fail('PT404', 'ไม่พบแถวเป้าที่ต้องการแก้ (อาจถูกลบแล้ว) กรุณารีเฟรช'); end if;
       end if;
       if old.id is null and exists (select 1 from public.budget_targets x where x.year = y and x.team = v_team and x.product = v_prod and x.biz = v_biz) then
-        perform public._fail('P0409', 'มีแถว ' || v_team || ' (' || v_prod || '/' || v_biz || ') อยู่แล้ว กรุณารีเฟรช');
+        perform public._fail('PT409', 'มีแถว ' || v_team || ' (' || v_prod || '/' || v_biz || ') อยู่แล้ว กรุณารีเฟรช');
       end if;
       if old.id is not null then
-        if not public._bgt_can_manage(u, old.team) then perform public._fail('P0403', 'ไม่มีสิทธิ์แก้แถวนี้'); end if;
-        if old.team <> v_team or old.product <> v_prod or old.biz <> v_biz then perform public._fail('P0400', 'แก้ Team/Product/Type ของแถวเดิมไม่ได้ ให้ลบแล้วเพิ่มใหม่'); end if;
+        if not public._bgt_can_manage(u, old.team) then perform public._fail('PT403', 'ไม่มีสิทธิ์แก้แถวนี้'); end if;
+        if old.team <> v_team or old.product <> v_prod or old.biz <> v_biz then perform public._fail('PT400', 'แก้ Team/Product/Type ของแถวเดิมไม่ได้ ให้ลบแล้วเพิ่มใหม่'); end if;
         v_at := coalesce(public._jstr(inn, 'updatedAt'), '');
         if v_at <> public._fmt_ver0(old.updated_at) then
-          perform public._fail('P0409', 'แถว ' || old.team || ' (' || old.product || '/' || old.biz || ') ถูกแก้โดยผู้อื่นแล้ว กรุณารีเฟรชก่อนบันทึก');
+          perform public._fail('PT409', 'แถว ' || old.team || ' (' || old.product || '/' || old.biz || ') ถูกแก้โดยผู้อื่นแล้ว กรุณารีเฟรชก่อนบันทึก');
         end if;
       end if;
       plan := plan || jsonb_build_array(jsonb_build_object('id', old.id, 'team', v_team, 'product', v_prod, 'biz', v_biz, 'prem', to_jsonb(pr), 'comm', to_jsonb(cm)));
@@ -370,7 +370,7 @@ begin
     for did in select e from jsonb_array_elements_text(b->'deleteIds') e loop
       select * into d from public.budget_targets where id = did and year = y;
       if not found then continue; end if;
-      if not public._bgt_can_manage(u, d.team) then perform public._fail('P0403', 'ไม่มีสิทธิ์ลบแถวนี้'); end if;
+      if not public._bgt_can_manage(u, d.team) then perform public._fail('PT403', 'ไม่มีสิทธิ์ลบแถวนี้'); end if;
       dels := dels || d.id; del_notes := del_notes || ('-' || d.team || '/' || d.product || '/' || d.biz);
     end loop;
   end if;
@@ -411,7 +411,7 @@ begin
       n := n + 1;
     end if;
   end loop;
-  if total = 0 then perform public._fail('P0400', 'ไม่มีเป้าปี ' || (y - 1) || ' ที่คัดลอกได้ในขอบเขตของคุณ'); end if;
+  if total = 0 then perform public._fail('PT400', 'ไม่มีเป้าปี ' || (y - 1) || ' ที่คัดลอกได้ในขอบเขตของคุณ'); end if;
   if n > 0 then perform public._log(u.username, 'COPY_TARGET', (y - 1) || '->' || y, 'OK', n || ' lines'); end if;
   return jsonb_build_object('copied', n, 'skipped', total - n);
 end $$;
@@ -421,7 +421,7 @@ create or replace function public._bgt_ind_team(u public.profiles, q jsonb) retu
 declare v_team text := case when u.role = 'Manager' then u.team else coalesce(q->>'team', '') end;
 begin
   if v_team is null or not exists (select 1 from public.teams where name = v_team) or not public._bgt_can_manage(u, v_team) then
-    perform public._fail('P0403', 'ไม่มีสิทธิ์ หรือไม่ระบุทีม');
+    perform public._fail('PT403', 'ไม่มีสิทธิ์ หรือไม่ระบุทีม');
   end if;
   return v_team;
 end $$;
@@ -452,12 +452,12 @@ begin
   if jsonb_typeof(b->'rows') = 'array' then
     for r in select e from jsonb_array_elements(b->'rows') e loop
       select * into m from public._bgt_team_members(v_team) x where x.username = public._jstr(r, 'memberId');
-      if not found then perform public._fail('P0400', 'มีรายชื่อที่ไม่ใช่สมาชิกของทีมนี้'); end if;
+      if not found then perform public._fail('PT400', 'มีรายชื่อที่ไม่ใช่สมาชิกของทีมนี้'); end if;
       pr := public._jdec12(r->'prem'); cm := public._jdec12(r->'comm');
-      if pr is null or cm is null or not public._bgt_nums_ok(pr || cm, false) then perform public._fail('P0400', 'ตัวเลขเป้าของ ' || m.name || ' ไม่ถูกต้อง'); end if;
+      if pr is null or cm is null or not public._bgt_nums_ok(pr || cm, false) then perform public._fail('PT400', 'ตัวเลขเป้าของ ' || m.name || ' ไม่ถูกต้อง'); end if;
       select * into old from public.budget_ind_targets where year = y and member_id = m.id;
       if found and coalesce(public._jstr(r, 'updatedAt'), '') <> public._fmt_ver0(old.updated_at) then
-        perform public._fail('P0409', 'เป้าของ ' || m.name || ' ถูกแก้โดยผู้อื่นแล้ว กรุณารีเฟรช');
+        perform public._fail('PT409', 'เป้าของ ' || m.name || ' ถูกแก้โดยผู้อื่นแล้ว กรุณารีเฟรช');
       end if;
       plan := plan || jsonb_build_array(jsonb_build_object('mid', m.id, 'name', m.name, 'prem', to_jsonb(pr), 'comm', to_jsonb(cm)));
     end loop;
@@ -499,10 +499,10 @@ declare u public.profiles; g jsonb; y int := public._try_int(q->>'year'); mo int
 begin
   u := public._me();
   g := public._bgt_gate(u, '/api/bgt/actuals', false); if g is not null then return g; end if;
-  if not public._bgt_year_ok(y) or mo is null or mo < 1 or mo > 12 then perform public._fail('P0400', 'ปี/เดือนไม่ถูกต้อง'); end if;
+  if not public._bgt_year_ok(y) or mo is null or mo < 1 or mo > 12 then perform public._fail('PT400', 'ปี/เดือนไม่ถูกต้อง'); end if;
   v_team := case when u.role = 'CEO' then coalesce(q->>'team', '') else coalesce(u.team, '') end;
   select * into tm from public.teams where name = v_team;
-  if not found then perform public._fail('P0400', 'กรุณาเลือกทีม'); end if;
+  if not found then perform public._fail('PT400', 'กรุณาเลือกทีม'); end if;
   return jsonb_build_object('year', y, 'month', mo, 'team', v_team, 'product', tm.product, 'canEdit', public._bgt_can_manage(u, v_team),
     'rows', coalesce((select jsonb_agg(public._bgt_act_row(m, y, mo, v_team) order by m.username)
                       from public._bgt_members_of(v_team, y, mo) m where u.role <> 'Member' or m.id = u.id), '[]'::jsonb));
@@ -515,7 +515,7 @@ begin
   u := public._me();
   g := public._bgt_gate(u, '/api/bgt/actuals', true); if g is not null then return g; end if;
   y := coalesce(public._try_int(b->>'year'), 0); mo := coalesce(public._try_int(b->>'month'), 0);
-  if not public._bgt_year_ok(y) or mo < 1 or mo > 12 then perform public._fail('P0400', 'ปี/เดือนไม่ถูกต้อง'); end if;
+  if not public._bgt_year_ok(y) or mo < 1 or mo > 12 then perform public._fail('PT400', 'ปี/เดือนไม่ถูกต้อง'); end if;
   select * into tm from public.teams where name = coalesce(public._jstr(b, 'team'), '');
   if not found or not public._bgt_can_manage(u, tm.name) then
     perform public._log(u.username, 'SAVE_ACTUAL', coalesce(public._jstr(b, 'team'), '-'), 'DENIED');
@@ -525,18 +525,18 @@ begin
   if jsonb_typeof(b->'rows') = 'array' then
     for r in select e from jsonb_array_elements(b->'rows') e loop
       select * into m from public._bgt_members_of(tm.name, y, mo) x where x.username = public._jstr(r, 'memberId');
-      if not found then perform public._fail('P0400', 'มีรายชื่อที่ไม่ใช่สมาชิกของทีมนี้'); end if;
+      if not found then perform public._fail('PT400', 'มีรายชื่อที่ไม่ใช่สมาชิกของทีมนี้'); end if;
       vals := array[public._jdec(r->'nbPrem'), public._jdec(r->'rwPrem'), public._jdec(r->'nbComm'), public._jdec(r->'rwComm')];
-      if exists (select 1 from unnest(vals) x where public._bgt_bad(x, true)) then perform public._fail('P0400', 'ตัวเลขของ ' || m.name || ' ไม่ถูกต้อง'); end if;
+      if exists (select 1 from unnest(vals) x where public._bgt_bad(x, true)) then perform public._fail('PT400', 'ตัวเลขของ ' || m.name || ' ไม่ถูกต้อง'); end if;
       v_remark := coalesce(public._jstr(r, 'remark'), '');
       if exists (select 1 from unnest(vals) x where x < 0) and public._trim(v_remark) = '' then
-        perform public._fail('P0400', 'ยอดติดลบของ ' || m.name || ' ต้องระบุเหตุผลในช่อง Remark');
+        perform public._fail('PT400', 'ยอดติดลบของ ' || m.name || ' ต้องระบุเหตุผลในช่อง Remark');
       end if;
-      if length(v_remark) > 500 then perform public._fail('P0400', 'Remark ยาวเกินไป (ไม่เกิน 500 ตัวอักษร)'); end if;
+      if length(v_remark) > 500 then perform public._fail('PT400', 'Remark ยาวเกินไป (ไม่เกิน 500 ตัวอักษร)'); end if;
       select public._fmt_ver0(max(a.updated_at)) into cur_at from public.budget_actuals a
         where a.year = y and a.month = mo and a.team = tm.name and a.member_id = m.id having count(*) > 0;
       if found and coalesce(public._jstr(r, 'updatedAt'), '') <> cur_at then
-        perform public._fail('P0409', 'ยอดของ ' || m.name || ' ถูกแก้โดยผู้อื่นแล้ว กรุณารีเฟรชก่อนบันทึก');
+        perform public._fail('PT409', 'ยอดของ ' || m.name || ' ถูกแก้โดยผู้อื่นแล้ว กรุณารีเฟรชก่อนบันทึก');
       end if;
       work := work || jsonb_build_array(jsonb_build_object('mid', m.id, 'name', m.name, 'v', to_jsonb(vals), 'remark', public._trim(v_remark)));
     end loop;
@@ -574,7 +574,7 @@ declare u public.profiles; g jsonb; a int; i int;
 begin
   u := public._me();
   g := public._bgt_gate(u, '/api/bgt/clear-sample', false); if g is not null then return g; end if;
-  if u.role <> 'CEO' then perform public._fail('P0403', 'เฉพาะ CEO'); end if;
+  if u.role <> 'CEO' then perform public._fail('PT403', 'เฉพาะ CEO'); end if;
   perform public._bgt_lock();
   delete from public.budget_actuals where sample; get diagnostics a = row_count;
   delete from public.budget_ind_targets where sample; get diagnostics i = row_count;
@@ -730,12 +730,12 @@ declare u public.profiles; g jsonb; y int := public._try_int(q->>'year'); m int 
 begin
   u := public._me();
   g := public._bgt_gate(u, '/api/bgt/performance', false); if g is not null then return g; end if;
-  if not public._bgt_year_ok(y) or m is null or m < 1 or m > 12 then perform public._fail('P0400', 'ปี/เดือนไม่ถูกต้อง'); end if;
+  if not public._bgt_year_ok(y) or m is null or m < 1 or m > 12 then perform public._fail('PT400', 'ปี/เดือนไม่ถูกต้อง'); end if;
   if v_period <> all (array['month', 'quarter', 'ytd', 'year']) then v_period := 'month'; end if;
   v_team := nullif(coalesce(q->>'team', ''), 'All'); v_prod := nullif(coalesce(q->>'product', ''), 'All');
   v_biz := nullif(coalesce(q->>'biz', ''), 'All'); v_div := nullif(coalesce(q->>'division', ''), 'All');
   v_team := coalesce(v_team, ''); v_prod := coalesce(v_prod, ''); v_biz := coalesce(v_biz, ''); v_div := coalesce(v_div, '');
-  if v_team <> '' and not exists (select 1 from public.teams where name = v_team) then perform public._fail('P0400', 'ทีมไม่ถูกต้อง'); end if;
+  if v_team <> '' and not exists (select 1 from public.teams where name = v_team) then perform public._fail('PT400', 'ทีมไม่ถูกต้อง'); end if;
   if v_team <> '' and u.role <> 'CEO' and v_team is distinct from u.team then
     perform public._log(u.username, 'VIEW_PERF', v_team, 'DENIED');
     return public._deny(403, 'ไม่มีสิทธิ์ดูข้อมูลทีมนี้');

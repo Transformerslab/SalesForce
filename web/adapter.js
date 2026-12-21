@@ -18,7 +18,7 @@
   // ชื่อผู้ใช้ -> อีเมลภายใน (hex ของ UTF-8 รองรับภาษาไทย) ต้องตรงกับ public._email_for ในฐานข้อมูล
   const hex = s => Array.from(new TextEncoder().encode(s)).map(b => b.toString(16).padStart(2, '0')).join('');
   const emailFor = un => 'u' + hex(un) + '@sf.internal';
-  const STATUS = { P0400: 400, P0401: 401, P0403: 403, P0404: 404, P0405: 403, P0409: 409, P0429: 429, '42501': 403 };
+  const STATUS = { PT400: 400, PT401: 401, PT403: 403, PT404: 404, PT405: 403, PT409: 409, PT429: 429, '42501': 403 };
 
   function fromErr(e) {
     if (!e) return json(500, { error: 'เกิดข้อผิดพลาดของระบบ' });
@@ -26,7 +26,7 @@
     const st = STATUS[e.code];
     if (!st) return json(e.code ? 500 : 503, { error: e.code ? 'เกิดข้อผิดพลาดของระบบ' : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' });
     const body = { error: e.message };
-    if (e.code === 'P0405') body.mustChange = true;
+    if (e.code === 'PT405') body.mustChange = true;
     if (e.code === '42501') body.error = 'ไม่มีสิทธิ์ใช้งาน';
     return json(st, body);
   }

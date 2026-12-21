@@ -1,5 +1,6 @@
 -- Sales Force on Supabase -- 02: ฟังก์ชันตัวช่วย + สมัครสมาชิก + me + เปลี่ยนรหัสผ่าน
--- รหัสข้อผิดพลาด (SQLSTATE) ที่หน้าเว็บแปลงเป็นสถานะ HTTP: P0400=400, P0401=401, P0403=403, P0404=404, P0405=403(ต้องเปลี่ยนรหัสผ่าน), P0409=409, P0429=429
+-- รหัสข้อผิดพลาด (SQLSTATE) ที่หน้าเว็บแปลงเป็นสถานะ HTTP: PT400=400, PT401=401, PT403=403, PT404=404, PT405=403(ต้องเปลี่ยนรหัสผ่าน), PT409=409, PT429=429
+-- ใช้รหัสขึ้นต้น PT เพราะ PostgREST (Supabase) ส่ง SQLSTATE PTxyz กลับเป็นสถานะ HTTP xyz ตรงๆ (รหัส P0xxx แบบเดิมถูกส่งเป็น HTTP 500)
 
 create or replace function public._fail(p_code text, p_msg text, p_detail text default null)
 returns void language plpgsql as $$
@@ -22,12 +23,12 @@ create or replace function public._me(allow_must_change boolean default false)
 returns public.profiles language plpgsql security definer set search_path = public, extensions, auth, pg_temp as $$
 declare r public.profiles;
 begin
-  if auth.uid() is null then perform public._fail('P0401', 'กรุณาเข้าสู่ระบบ'); end if;
+  if auth.uid() is null then perform public._fail('PT401', 'กรุณาเข้าสู่ระบบ'); end if;
   select * into r from public.profiles where id = auth.uid();
-  if not found then perform public._fail('P0401', 'กรุณาเข้าสู่ระบบ'); end if;
-  if r.pending then perform public._fail('P0403', 'บัญชีของคุณรอผู้ดูแลระบบอนุมัติ — เมื่ออนุมัติแล้วจึงจะเข้าใช้งานได้'); end if;
-  if not r.active then perform public._fail('P0403', 'บัญชีนี้ถูกปิดการใช้งาน'); end if;
-  if r.must_change and not allow_must_change then perform public._fail('P0405', 'กรุณาเปลี่ยนรหัสผ่านก่อนใช้งาน'); end if;
+  if not found then perform public._fail('PT401', 'กรุณาเข้าสู่ระบบ'); end if;
+  if r.pending then perform public._fail('PT403', 'บัญชีของคุณรอผู้ดูแลระบบอนุมัติ — เมื่ออนุมัติแล้วจึงจะเข้าใช้งานได้'); end if;
+  if not r.active then perform public._fail('PT403', 'บัญชีนี้ถูกปิดการใช้งาน'); end if;
+  if r.must_change and not allow_must_change then perform public._fail('PT405', 'กรุณาเปลี่ยนรหัสผ่านก่อนใช้งาน'); end if;
   return r;
 end $$;
 
@@ -62,14 +63,14 @@ create or replace function public._check_username(p_username text) returns void 
 begin
   if p_username is null or char_length(p_username) < 2 or char_length(p_username) > 30
      or p_username ~ '[[:space:][:cntrl:]/\\?#%&"''<>]' then
-    perform public._fail('P0400', 'ชื่อผู้ใช้ยาว 2–30 ตัวอักษร ตั้งเป็นภาษาไทยหรืออังกฤษก็ได้ แต่ห้ามมีเว้นวรรคหรืออักขระ / \ ? # % & '' " < >');
+    perform public._fail('PT400', 'ชื่อผู้ใช้ยาว 2–30 ตัวอักษร ตั้งเป็นภาษาไทยหรืออังกฤษก็ได้ แต่ห้ามมีเว้นวรรคหรืออักขระ / \ ? # % & '' " < >');
   end if;
 end $$;
 
 create or replace function public._check_display_name(p_name text, p_msg text default 'กรุณากรอกชื่อ-นามสกุลที่แสดง (2–80 ตัวอักษร)') returns void language plpgsql as $$
 begin
   if p_name is null or char_length(p_name) < 2 or char_length(p_name) > 80 or p_name ~ '[[:cntrl:]<>]' then
-    perform public._fail('P0400', p_msg);
+    perform public._fail('PT400', p_msg);
   end if;
 end $$;
 
@@ -91,13 +92,13 @@ begin
   perform public._check_username(un);
   perform public._check_display_name(nm);
   pp := public._pw_problem(p_password, un);
-  if pp is not null then perform public._fail('P0400', pp); end if;
+  if pp is not null then perform public._fail('PT400', pp); end if;
   if (select count(*) from public.profiles where pending) >= 50 then
-    perform public._fail('P0429', 'มีคำขอรออนุมัติมากเกินไป กรุณาติดต่อผู้ดูแลระบบ');
+    perform public._fail('PT429', 'มีคำขอรออนุมัติมากเกินไป กรุณาติดต่อผู้ดูแลระบบ');
   end if;
-  if exists (select 1 from public.profiles where username = un) then perform public._fail('P0409', 'ชื่อผู้ใช้นี้ถูกใช้แล้ว'); end if;
+  if exists (select 1 from public.profiles where username = un) then perform public._fail('PT409', 'ชื่อผู้ใช้นี้ถูกใช้แล้ว'); end if;
   if exists (select 1 from public.profiles where lower(name) = lower(nm)) then
-    perform public._fail('P0409', 'ชื่อที่แสดงนี้ซ้ำกับผู้ใช้อื่น กรุณาเติมให้ต่างกัน (เช่น เพิ่มชื่อเล่น)');
+    perform public._fail('PT409', 'ชื่อที่แสดงนี้ซ้ำกับผู้ใช้อื่น กรุณาเติมให้ต่างกัน (เช่น เพิ่มชื่อเล่น)');
   end if;
   return jsonb_build_object('email', public._email_for(un), 'username', un, 'name', nm);
 end $$;
@@ -108,8 +109,8 @@ declare un text := lower(btrim(coalesce(new.raw_user_meta_data->>'username', '')
 begin
   perform public._check_username(un);
   perform public._check_display_name(nm);
-  if new.email is distinct from public._email_for(un) then perform public._fail('P0400', 'อีเมลภายในไม่ตรงกับชื่อผู้ใช้'); end if;
-  if (select count(*) from public.profiles where pending) >= 50 then perform public._fail('P0429', 'มีคำขอรออนุมัติมากเกินไป'); end if;
+  if new.email is distinct from public._email_for(un) then perform public._fail('PT400', 'อีเมลภายในไม่ตรงกับชื่อผู้ใช้'); end if;
+  if (select count(*) from public.profiles where pending) >= 50 then perform public._fail('PT429', 'มีคำขอรออนุมัติมากเกินไป'); end if;
   insert into public.profiles(id, username, name, role, team, modules, active, pending, must_change)
   values (new.id, un, nm, 'Member', null, '{}', false, true, false);
   insert into public.audit_log(usr, action, target, result, detail) values (un, 'REGISTER', un, 'OK', 'รอผู้ดูแลอนุมัติ');
@@ -147,15 +148,15 @@ declare u public.profiles; pw text; pp text; fails int; sid uuid;
 begin
   u := public._me(true);
   select count(*) into fails from public.audit_log where usr = u.username and action = 'PASSWORD' and result = 'FAILED' and at > now() - interval '1 minute';
-  if fails >= 5 then perform public._fail('P0429', 'ลองผิดหลายครั้ง ถูกล็อกชั่วคราว 1 นาที'); end if;
+  if fails >= 5 then perform public._fail('PT429', 'ลองผิดหลายครั้ง ถูกล็อกชั่วคราว 1 นาที'); end if;
   select encrypted_password into pw from auth.users where id = u.id;
   if pw is null or extensions.crypt(coalesce(p_current, ''), pw) <> pw then
     perform public._log(u.username, 'PASSWORD', u.username, 'FAILED');
     return public._deny(400, 'รหัสผ่านปัจจุบันไม่ถูกต้อง');
   end if;
   pp := public._pw_problem(p_new, u.username);
-  if pp is not null then perform public._fail('P0400', pp); end if;
-  if p_new = p_current then perform public._fail('P0400', 'รหัสผ่านใหม่ต้องต่างจากรหัสเดิม'); end if;
+  if pp is not null then perform public._fail('PT400', pp); end if;
+  if p_new = p_current then perform public._fail('PT400', 'รหัสผ่านใหม่ต้องต่างจากรหัสเดิม'); end if;
   update auth.users set encrypted_password = extensions.crypt(p_new, extensions.gen_salt('bf')), updated_at = now() where id = u.id;
   update public.profiles set must_change = false where id = u.id;
   -- ออกจากระบบอุปกรณ์อื่นทั้งหมด (คงเซสชันปัจจุบันไว้)

@@ -56,27 +56,27 @@ do $$
 declare r jsonb; n int;
 begin
   -- ===== 1) สมัครสมาชิก =====
-  perform t.fails($q$select t.signup('a', 'ชื่อ ทดสอบ', 'Passw0rd!x')$q$, 'P0400', 'ชื่อผู้ใช้สั้นเกินไปถูกปฏิเสธ');
-  perform t.fails($q$select t.signup('bad name', 'ชื่อ ทดสอบ', 'Passw0rd!x')$q$, 'P0400', 'ชื่อผู้ใช้มีเว้นวรรคถูกปฏิเสธ');
-  perform t.fails($q$select t.signup('ceo', 'CEO Test', 'short')$q$, 'P0400', 'รหัสผ่านสั้นเกินไปถูกปฏิเสธ');
-  perform t.fails($q$select t.signup('ceo', 'CEO Test', 'Demo@2027')$q$, 'P0400', 'รหัสผ่านตัวอย่างถูกปฏิเสธ');
+  perform t.fails($q$select t.signup('a', 'ชื่อ ทดสอบ', 'Passw0rd!x')$q$, 'PT400', 'ชื่อผู้ใช้สั้นเกินไปถูกปฏิเสธ');
+  perform t.fails($q$select t.signup('bad name', 'ชื่อ ทดสอบ', 'Passw0rd!x')$q$, 'PT400', 'ชื่อผู้ใช้มีเว้นวรรคถูกปฏิเสธ');
+  perform t.fails($q$select t.signup('ceo', 'CEO Test', 'short')$q$, 'PT400', 'รหัสผ่านสั้นเกินไปถูกปฏิเสธ');
+  perform t.fails($q$select t.signup('ceo', 'CEO Test', 'Demo@2027')$q$, 'PT400', 'รหัสผ่านตัวอย่างถูกปฏิเสธ');
   perform t.signup('ceo', 'CEO Test', 'Passw0rd!x');
   perform t.signup('สมชาย', 'สมชาย ใจดี', 'Passw0rd!x');           -- ชื่อผู้ใช้ภาษาไทย
   perform t.signup('mgr1', 'Manager One', 'Passw0rd!x');
   perform t.signup('mem1', 'Member One', 'Passw0rd!x');
   perform t.signup('mem2', 'Member Two', 'Passw0rd!x');
-  perform t.fails($q$select t.signup('CEO', 'Other Name', 'Passw0rd!x')$q$, 'P0409', 'ชื่อผู้ใช้ซ้ำ (ไม่สนตัวพิมพ์) ถูกปฏิเสธ');
-  perform t.fails($q$select t.signup('x2', 'member one', 'Passw0rd!x')$q$, 'P0409', 'ชื่อที่แสดงซ้ำถูกปฏิเสธ');
+  perform t.fails($q$select t.signup('CEO', 'Other Name', 'Passw0rd!x')$q$, 'PT409', 'ชื่อผู้ใช้ซ้ำ (ไม่สนตัวพิมพ์) ถูกปฏิเสธ');
+  perform t.fails($q$select t.signup('x2', 'member one', 'Passw0rd!x')$q$, 'PT409', 'ชื่อที่แสดงซ้ำถูกปฏิเสธ');
   select count(*) into n from public.profiles where pending;
   perform t.ok(n = 5, 'ผู้สมัครทั้ง 5 คนอยู่สถานะรออนุมัติ (' || n || ')');
   -- ทริกเกอร์กันอีเมลไม่ตรงกับชื่อผู้ใช้ (เรียก API สมัครตรงโดยไม่ผ่านการตรวจ)
-  perform t.fails($q$insert into auth.users(email, raw_user_meta_data) values ('hacker@x.com', '{"username":"hacker","name":"Hacker"}')$q$, 'P0400', 'สมัครตรงด้วยอีเมลที่ไม่ตรงรูปแบบถูกปฏิเสธ');
-  perform t.fails($q$insert into auth.users(email, raw_user_meta_data) values ('x@x.com', '{}')$q$, 'P0400', 'สมัครตรงโดยไม่มีชื่อผู้ใช้ถูกปฏิเสธ');
+  perform t.fails($q$insert into auth.users(email, raw_user_meta_data) values ('hacker@x.com', '{"username":"hacker","name":"Hacker"}')$q$, 'PT400', 'สมัครตรงด้วยอีเมลที่ไม่ตรงรูปแบบถูกปฏิเสธ');
+  perform t.fails($q$insert into auth.users(email, raw_user_meta_data) values ('x@x.com', '{}')$q$, 'PT400', 'สมัครตรงโดยไม่มีชื่อผู้ใช้ถูกปฏิเสธ');
 
   -- ===== 2) ผู้ที่ยังรออนุมัติ / ยังไม่ล็อกอิน ทำอะไรไม่ได้ =====
   perform t.as_user('mem1');
-  perform t.fails('select public.api_me()', 'P0403', 'ผู้สมัครที่รออนุมัติเรียก api_me ไม่ได้');
-  perform t.fails('select public.api_admin_users()', 'P0403', 'ผู้สมัครที่รออนุมัติเรียกหน้าแอดมินไม่ได้');
+  perform t.fails('select public.api_me()', 'PT403', 'ผู้สมัครที่รออนุมัติเรียก api_me ไม่ได้');
+  perform t.fails('select public.api_admin_users()', 'PT403', 'ผู้สมัครที่รออนุมัติเรียกหน้าแอดมินไม่ได้');
   perform t.as_user(null);
   perform t.fails('select public.api_me()', '42501', 'ผู้ที่ไม่ได้ล็อกอิน (anon) เรียก api_me ไม่ได้');
   perform t.fails('select public.api_admin_users()', '42501', 'anon เรียก api_admin_users ไม่ได้');
@@ -99,22 +99,22 @@ begin
   perform t.ok(r->'users'->0->>'pending' = 'true', 'รายชื่อเรียงผู้รออนุมัติขึ้นก่อน');
 
   -- ===== 4) อนุมัติผู้ใช้ =====
-  perform t.fails($q$select public.api_admin_update_user('mgr1', '{"role":"Manager","team":"ไม่มีทีมนี้","active":true,"modules":["budget","prospect"]}')$q$, 'P0400', 'อนุมัติด้วยทีมที่ไม่มีอยู่ถูกปฏิเสธ');
-  perform t.fails($q$select public.api_admin_update_user('mgr1', '{"role":"Manager","team":"SM1","active":false,"modules":["budget"]}')$q$, 'P0400', 'อนุมัติแต่ตั้งเป็นปิดใช้งานถูกปฏิเสธ');
-  perform t.fails($q$select public.api_admin_update_user('mgr1', '{"role":"Boss","team":"SM1","active":true,"modules":[]}')$q$, 'P0400', 'Role ที่ไม่มีอยู่ถูกปฏิเสธ');
-  perform t.fails($q$select public.api_admin_update_user('mgr1', '{"role":"Manager","team":"SM1","active":true,"modules":["hack"]}')$q$, 'P0400', 'โมดูลที่ไม่มีอยู่ถูกปฏิเสธ');
+  perform t.fails($q$select public.api_admin_update_user('mgr1', '{"role":"Manager","team":"ไม่มีทีมนี้","active":true,"modules":["budget","prospect"]}')$q$, 'PT400', 'อนุมัติด้วยทีมที่ไม่มีอยู่ถูกปฏิเสธ');
+  perform t.fails($q$select public.api_admin_update_user('mgr1', '{"role":"Manager","team":"SM1","active":false,"modules":["budget"]}')$q$, 'PT400', 'อนุมัติแต่ตั้งเป็นปิดใช้งานถูกปฏิเสธ');
+  perform t.fails($q$select public.api_admin_update_user('mgr1', '{"role":"Boss","team":"SM1","active":true,"modules":[]}')$q$, 'PT400', 'Role ที่ไม่มีอยู่ถูกปฏิเสธ');
+  perform t.fails($q$select public.api_admin_update_user('mgr1', '{"role":"Manager","team":"SM1","active":true,"modules":["hack"]}')$q$, 'PT400', 'โมดูลที่ไม่มีอยู่ถูกปฏิเสธ');
   r := public.api_admin_update_user('mgr1', '{"role":"Manager","team":"SM1","active":true,"modules":["budget","prospect"]}');
   perform t.ok(r->>'pending' = 'false' and r->>'active' = 'true' and r->>'team' = 'SM1', 'อนุมัติ mgr1 เป็น Manager ทีม SM1');
-  perform t.fails($q$select public.api_admin_update_user('mem2', '{"role":"Manager","team":"SM1","active":true,"modules":["prospect"]}')$q$, 'P0409', 'ทีมเดียวมี Manager ที่สองไม่ได้');
+  perform t.fails($q$select public.api_admin_update_user('mem2', '{"role":"Manager","team":"SM1","active":true,"modules":["prospect"]}')$q$, 'PT409', 'ทีมเดียวมี Manager ที่สองไม่ได้');
   perform public.api_admin_update_user('mem1', '{"role":"Member","team":"SM1","active":true,"modules":["budget","prospect"]}');
   perform public.api_admin_update_user('mem2', '{"role":"Member","team":"SM2","active":true,"modules":["budget","prospect"]}');
   perform public.api_admin_update_user('สมชาย', '{"role":"Member","team":"SM2","active":true,"modules":["prospect"],"name":"สมชาย ใจดี (ชาย)"}');
   perform t.ok((select (u->>'name') from jsonb_array_elements(public.api_admin_users()->'users') u where u->>'id' = 'สมชาย') = 'สมชาย ใจดี (ชาย)', 'แก้ชื่อที่แสดงตอนอนุมัติได้ (ชื่อผู้ใช้ภาษาไทยใช้ได้)');
-  perform t.fails($q$select public.api_admin_update_user('mem2', '{"role":"Member","team":"SM3","active":true,"modules":["prospect"]}')$q$, 'P0400', 'เปลี่ยนทีมบัญชีที่ใช้งานแล้วผ่านหน้านี้ไม่ได้');
-  perform t.fails($q$select public.api_admin_update_user('mem2', '{"role":"Member","team":"SM2","active":true,"modules":["prospect"],"name":"member one"}')$q$, 'P0409', 'ชื่อที่แสดงซ้ำผู้อื่นถูกปฏิเสธ');
+  perform t.fails($q$select public.api_admin_update_user('mem2', '{"role":"Member","team":"SM3","active":true,"modules":["prospect"]}')$q$, 'PT400', 'เปลี่ยนทีมบัญชีที่ใช้งานแล้วผ่านหน้านี้ไม่ได้');
+  perform t.fails($q$select public.api_admin_update_user('mem2', '{"role":"Member","team":"SM2","active":true,"modules":["prospect"],"name":"member one"}')$q$, 'PT409', 'ชื่อที่แสดงซ้ำผู้อื่นถูกปฏิเสธ');
   perform t.denied($q$select public.api_admin_update_user('ceo', '{"role":"CEO","active":true,"modules":["budget","prospect"]}')$q$, 403, 'CEO ถอดสิทธิ์ admin ของตัวเองไม่ได้');
   perform t.denied($q$select public.api_admin_update_user('ceo', '{"role":"CEO","active":false,"modules":["budget","prospect","admin"]}')$q$, 403, 'CEO ปิดบัญชีตัวเองไม่ได้');
-  perform t.fails($q$select public.api_admin_update_user('nobody', '{"role":"CEO","active":true,"modules":[]}')$q$, 'P0404', 'ผู้ใช้ที่ไม่มีอยู่ -> 404');
+  perform t.fails($q$select public.api_admin_update_user('nobody', '{"role":"CEO","active":true,"modules":[]}')$q$, 'PT404', 'ผู้ใช้ที่ไม่มีอยู่ -> 404');
 
   -- ===== 5) สิทธิ์ตามบทบาท =====
   perform t.as_user('mem1');
@@ -131,8 +131,8 @@ begin
   -- ===== 6) ทีม =====
   perform t.as_user('ceo');
   perform t.denied($q$select public.api_admin_create_team('{"name":"sm 1"}')$q$, 409, 'ชื่อทีมซ้ำ (ไม่สนช่องว่าง/ตัวพิมพ์) ถูกปฏิเสธ');
-  perform t.fails($q$select public.api_admin_create_team('{"name":"A<b>"}')$q$, 'P0400', 'ชื่อทีมมีอักขระต้องห้ามถูกปฏิเสธ');
-  perform t.fails($q$select public.api_admin_create_team('{"name":"NEW","division":"XX"}')$q$, 'P0400', 'Division ไม่ถูกต้องถูกปฏิเสธ');
+  perform t.fails($q$select public.api_admin_create_team('{"name":"A<b>"}')$q$, 'PT400', 'ชื่อทีมมีอักขระต้องห้ามถูกปฏิเสธ');
+  perform t.fails($q$select public.api_admin_create_team('{"name":"NEW","division":"XX"}')$q$, 'PT400', 'Division ไม่ถูกต้องถูกปฏิเสธ');
   r := public.api_admin_create_team('{"name":"NEWTEAM","division":"AC","product":"IL"}');
   perform t.ok(r->>'name' = 'NEWTEAM', 'สร้างทีมใหม่ได้');
   perform public.api_admin_delete_team(r->>'id');
@@ -145,10 +145,10 @@ begin
   perform t.ok(jsonb_array_length(public.api_admin_teams()->'teams') = 7, 'รายการทีมครบ 7 ทีม');
 
   -- ===== 7) ตั้งค่าชื่อเมนู/ลำดับ =====
-  perform t.fails($q$select public.api_admin_set_ui_config('{"labels":{"nav.budget":"X","nav.prospect":"x"}}')$q$, 'P0400', 'ชื่อหัวข้อซ้ำกันในกลุ่มถูกปฏิเสธ');
-  perform t.fails($q$select public.api_admin_set_ui_config('{"labels":{"nav.nope":"X"}}')$q$, 'P0400', 'คีย์ที่ไม่รู้จักถูกปฏิเสธ');
-  perform t.fails($q$select public.api_admin_set_ui_config('{"labels":{"nav.budget":"<b>"}}')$q$, 'P0400', 'ชื่อมี < > ถูกปฏิเสธ');
-  perform t.fails($q$select public.api_admin_set_ui_config('{"order":{"nav":["budget"]}}')$q$, 'P0400', 'ลำดับไม่ครบถูกปฏิเสธ');
+  perform t.fails($q$select public.api_admin_set_ui_config('{"labels":{"nav.budget":"X","nav.prospect":"x"}}')$q$, 'PT400', 'ชื่อหัวข้อซ้ำกันในกลุ่มถูกปฏิเสธ');
+  perform t.fails($q$select public.api_admin_set_ui_config('{"labels":{"nav.nope":"X"}}')$q$, 'PT400', 'คีย์ที่ไม่รู้จักถูกปฏิเสธ');
+  perform t.fails($q$select public.api_admin_set_ui_config('{"labels":{"nav.budget":"<b>"}}')$q$, 'PT400', 'ชื่อมี < > ถูกปฏิเสธ');
+  perform t.fails($q$select public.api_admin_set_ui_config('{"order":{"nav":["budget"]}}')$q$, 'PT400', 'ลำดับไม่ครบถูกปฏิเสธ');
   r := public.api_admin_set_ui_config('{"labels":{"nav.budget":"งบประมาณ"},"order":{"nav":["prospect","budget"]}}');
   perform t.ok(r->'groups'->0->'items'->0->>'key' = 'prospect' and r->'groups'->0->'items'->1->>'label' = 'งบประมาณ', 'ตั้งชื่อและลำดับเมนูได้');
   perform t.as_user('mem1');
@@ -158,20 +158,20 @@ begin
   perform t.ok(public.api_ui_config()->'groups'->0->'items'->1->>'label' = 'Budget', 'ล้างชื่อกลับค่าเริ่มต้นได้');
 
   -- ===== 8) รีเซ็ตรหัสผ่าน / เปลี่ยนรหัสผ่าน =====
-  perform t.fails($q$select public.api_admin_reset_password('ceo')$q$, 'P0400', 'รีเซ็ตรหัสผ่านตัวเองไม่ได้');
+  perform t.fails($q$select public.api_admin_reset_password('ceo')$q$, 'PT400', 'รีเซ็ตรหัสผ่านตัวเองไม่ได้');
   r := public.api_admin_reset_password('mem1');
   perform t.ok(length(r->>'tempPassword') = 14, 'ออกรหัสชั่วคราว 14 ตัวอักษร');
   perform set_config('t.temp', r->>'tempPassword', true);
   perform t.ok(t.q($q$select must_change from public.profiles where username = 'mem1'$q$) = 'true', 'ผู้ใช้ที่ถูกรีเซ็ตต้องเปลี่ยนรหัสผ่าน');
   perform t.ok(t.q(format($q$select encrypted_password = extensions.crypt(%L, encrypted_password) from auth.users where email = public._email_for('mem1')$q$, current_setting('t.temp'))) = 'true', 'รหัสชั่วคราวใช้ยืนยันตัวตนได้ (hash ถูกต้อง)');
   perform t.as_user('mem1');
-  perform t.fails('select public.api_ui_config()', 'P0405', 'ผู้ใช้ที่ต้องเปลี่ยนรหัสผ่านใช้ส่วนอื่นไม่ได้');
+  perform t.fails('select public.api_ui_config()', 'PT405', 'ผู้ใช้ที่ต้องเปลี่ยนรหัสผ่านใช้ส่วนอื่นไม่ได้');
   perform t.ok((public.api_me()->>'mustChange')::boolean, 'api_me ยังเรียกได้และบอกว่าต้องเปลี่ยนรหัสผ่าน');
   perform t.denied($q$select public.api_change_password('wrong-password', 'NewPassw0rd!')$q$, 400, 'รหัสปัจจุบันผิดถูกปฏิเสธ');
-  perform t.fails(format('select public.api_change_password(%L, %L)', current_setting('t.temp'), 'short'), 'P0400', 'รหัสใหม่สั้นเกินไปถูกปฏิเสธ');
-  perform t.fails(format('select public.api_change_password(%L, %L)', current_setting('t.temp'), current_setting('t.temp')), 'P0400', 'รหัสใหม่เหมือนรหัสเดิมถูกปฏิเสธ');
-  perform t.fails(format('select public.api_change_password(%L, %L)', current_setting('t.temp'), 'Demo@2027'), 'P0400', 'รหัสตัวอย่างถูกปฏิเสธ');
-  perform t.fails(format('select public.api_change_password(%L, %L)', current_setting('t.temp'), 'MEM1'), 'P0400', 'รหัสผ่านเหมือนชื่อผู้ใช้ถูกปฏิเสธ');
+  perform t.fails(format('select public.api_change_password(%L, %L)', current_setting('t.temp'), 'short'), 'PT400', 'รหัสใหม่สั้นเกินไปถูกปฏิเสธ');
+  perform t.fails(format('select public.api_change_password(%L, %L)', current_setting('t.temp'), current_setting('t.temp')), 'PT400', 'รหัสใหม่เหมือนรหัสเดิมถูกปฏิเสธ');
+  perform t.fails(format('select public.api_change_password(%L, %L)', current_setting('t.temp'), 'Demo@2027'), 'PT400', 'รหัสตัวอย่างถูกปฏิเสธ');
+  perform t.fails(format('select public.api_change_password(%L, %L)', current_setting('t.temp'), 'MEM1'), 'PT400', 'รหัสผ่านเหมือนชื่อผู้ใช้ถูกปฏิเสธ');
   perform public.api_change_password(current_setting('t.temp'), 'NewPassw0rd!');
   perform t.ok(not (public.api_me()->>'mustChange')::boolean, 'เปลี่ยนรหัสผ่านสำเร็จ ปลดสถานะบังคับเปลี่ยน');
   perform t.ok((select ui->'groups' is not null from (select public.api_ui_config() ui) q), 'หลังเปลี่ยนรหัสผ่านใช้งานส่วนอื่นได้');
@@ -183,7 +183,7 @@ begin
   for i in 1..5 loop
     begin perform public.api_change_password('wrong' || i, 'NewPassw0rd!2'); exception when others then null; end;
   end loop;
-  perform t.fails($q$select public.api_change_password('Passw0rd!x', 'NewPassw0rd!2')$q$, 'P0429', 'ใส่รหัสปัจจุบันผิด 5 ครั้งแล้วถูกล็อกชั่วคราว');
+  perform t.fails($q$select public.api_change_password('Passw0rd!x', 'NewPassw0rd!2')$q$, 'PT429', 'ใส่รหัสปัจจุบันผิด 5 ครั้งแล้วถูกล็อกชั่วคราว');
 
   -- ===== 9) ปิดบัญชี / ปฏิเสธคำขอ =====
   perform t.as_user('ceo');
@@ -191,12 +191,12 @@ begin
   perform public.api_admin_update_user('สมชาย', '{"role":"Member","team":"SM2","active":false,"modules":["prospect"]}');
   perform t.ok(t.q($q$select count(*) from auth.sessions s join public.profiles p on p.id = s.user_id where p.username = 'สมชาย'$q$) = '0', 'ปิดบัญชีแล้วเซสชันถูกตัดทันที');
   perform t.as_user('สมชาย');
-  perform t.fails('select public.api_me()', 'P0403', 'บัญชีที่ถูกปิดเข้าใช้งานไม่ได้');
+  perform t.fails('select public.api_me()', 'PT403', 'บัญชีที่ถูกปิดเข้าใช้งานไม่ได้');
   perform t.as_user('ceo');
   perform t.signup('newbie', 'New Bie', 'Passw0rd!x');
   r := public.api_admin_reject_user('newbie');
   perform t.ok(t.q($q$select (select count(*) from auth.users where email = public._email_for('newbie')) + (select count(*) from public.profiles where username = 'newbie')$q$) = '0', 'ปฏิเสธคำขอสมัครลบบัญชีทิ้งทั้งหมด');
-  perform t.fails($q$select public.api_admin_reject_user('mem1')$q$, 'P0400', 'ปฏิเสธบัญชีที่ใช้งานอยู่ไม่ได้');
+  perform t.fails($q$select public.api_admin_reject_user('mem1')$q$, 'PT400', 'ปฏิเสธบัญชีที่ใช้งานอยู่ไม่ได้');
 
   -- ===== 10) audit log =====
   r := public.api_admin_audit();

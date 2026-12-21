@@ -10,7 +10,7 @@
 - **ทุกตารางปิด RLS และไม่มี policy** ผู้ใช้เข้าถึงข้อมูลได้เฉพาะผ่านฟังก์ชัน `public.api_*` (`security definer`) ที่ตรวจสิทธิ์เอง ห้ามเปิด policy ให้อ่านตารางตรงๆ
 - ฟังก์ชัน `api_*` คืน `jsonb` รูปเดียวกับ JSON ที่ endpoint เดิมคืน (camelCase) เพื่อให้หน้าเว็บเดิมใช้ต่อได้
 - ข้อผิดพลาด 2 แบบ (สำคัญ):
-  - ความผิดพลาดทั่วไป -> `perform public._fail('P0400'|'P0403'|'P0404'|'P0409'|'P0429', 'ข้อความไทย')` (raise exception) adapter แปลง SQLSTATE เป็น HTTP status
+  - ความผิดพลาดทั่วไป -> `perform public._fail('PT400'|'PT403'|'PT404'|'PT409'|'PT429', 'ข้อความไทย')` (raise exception) adapter แปลง SQLSTATE เป็น HTTP status (ต้องขึ้นต้น `PT` เพราะ PostgREST ส่ง `PTxyz` เป็น HTTP xyz — ห้ามใช้ `P0xxx` ซึ่งจะกลายเป็น HTTP 500)
   - **การปฏิเสธที่ต้องบันทึก audit** (เช่นบล็อกบริษัทซ้ำ, ปฏิเสธสิทธิ์) -> `perform public._log(...)` แล้ว `return public._deny(status, 'ข้อความ', extra_jsonb)` **ห้าม raise** เพราะ raise จะย้อนธุรกรรมและ audit log ที่เพิ่งเขียนหายไป
 - ตรวจผู้ใช้ด้วย `_me()` (login/อนุมัติ/เปิดใช้งาน/ไม่ติดสถานะต้องเปลี่ยนรหัสผ่าน) และตรวจโมดูลด้วย `_module_ok(u,'prospect')`
 - ทุกครั้งที่เพิ่ม/แก้ฟังก์ชัน ต้องรัน `99_lockdown.sql` ใหม่ (ฟังก์ชัน `api_*` เปิดให้ผู้ล็อกอิน, ฟังก์ชัน `_*` ปิดจากภายนอก) แล้ว `build-sql.ps1` เพื่อสร้าง `sql/_all.sql`

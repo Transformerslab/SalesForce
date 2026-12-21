@@ -247,21 +247,21 @@ create or replace function public._jnum(b jsonb, k text) returns numeric languag
 declare v numeric;
 begin
   if b is null or not (b ? k) or jsonb_typeof(b->k) = 'null' then return 0; end if;
-  if jsonb_typeof(b->k) not in ('number', 'string') then perform public._fail('P0400', 'ข้อมูลตัวเลขไม่ถูกต้อง: ' || k); end if;
+  if jsonb_typeof(b->k) not in ('number', 'string') then perform public._fail('PT400', 'ข้อมูลตัวเลขไม่ถูกต้อง: ' || k); end if;
   v := public._try_num(b->>k);
-  if v is null or v = 'NaN'::numeric then perform public._fail('P0400', 'ข้อมูลตัวเลขไม่ถูกต้อง: ' || k); end if;
+  if v is null or v = 'NaN'::numeric then perform public._fail('PT400', 'ข้อมูลตัวเลขไม่ถูกต้อง: ' || k); end if;
   return v;
 end $$;
 create or replace function public._jdate(s text, msg text) returns date language plpgsql immutable as $$
 begin
   if s is null or s = '' then return null; end if;
-  if s !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then perform public._fail('P0400', msg); end if;
+  if s !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then perform public._fail('PT400', msg); end if;
   return s::date;
-exception when sqlstate 'P0400' then raise;
-when others then perform public._fail('P0400', msg); return null;
+exception when sqlstate 'PT400' then raise;
+when others then perform public._fail('PT400', msg); return null;
 end $$;
 
--- คืนแถว prospects ที่ผ่านการตรวจแล้ว (ยังไม่มี id/ทีม/เจ้าของ) หรือ raise P0400 พร้อมข้อความเดียวกับระบบเดิม ตามลำดับเดียวกัน
+-- คืนแถว prospects ที่ผ่านการตรวจแล้ว (ยังไม่มี id/ทีม/เจ้าของ) หรือ raise PT400 พร้อมข้อความเดียวกับระบบเดิม ตามลำดับเดียวกัน
 create or replace function public._p_parse(b jsonb) returns public.prospects language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
   r public.prospects; ins text[]; v_company text := public._jstr(b, 'company'); v_month text := public._jstr(b, 'month');
@@ -273,34 +273,34 @@ begin
   v_prob := public._jnum(b, 'probability'); v_est := public._jnum(b, 'estPremium'); v_comm := public._jnum(b, 'commPct'); v_mem := public._jnum(b, 'members');
   if jsonb_typeof(b->'insurerQuot') = 'array' then
     select coalesce(array_agg(x order by o), '{}') into v_quot from (select x, min(o) o from jsonb_array_elements_text(b->'insurerQuot') with ordinality e(x, o) group by x) d;
-  elsif b ? 'insurerQuot' and jsonb_typeof(b->'insurerQuot') <> 'null' then perform public._fail('P0400', 'Insurer-Quotations ไม่ถูกต้อง');
+  elsif b ? 'insurerQuot' and jsonb_typeof(b->'insurerQuot') <> 'null' then perform public._fail('PT400', 'Insurer-Quotations ไม่ถูกต้อง');
   else v_quot := '{}'; end if;
 
-  if public._trim(v_company) = '' or char_length(v_company) > 200 then perform public._fail('P0400', 'กรุณากรอกชื่อบริษัท (ไม่เกิน 200 ตัวอักษร)'); end if;
-  if public._jstr(b, 'products') is null or public._jstr(b, 'products') <> all (public._p_products()) then perform public._fail('P0400', 'Products ไม่ถูกต้อง'); end if;
-  if public._jstr(b, 'status') is null or public._jstr(b, 'status') <> all (public._p_statuses()) then perform public._fail('P0400', 'Status ไม่ถูกต้อง'); end if;
-  if not (coalesce(v_month, '') = '' or v_month = any (public._p_months())) then perform public._fail('P0400', 'Month ไม่ถูกต้อง'); end if;
+  if public._trim(v_company) = '' or char_length(v_company) > 200 then perform public._fail('PT400', 'กรุณากรอกชื่อบริษัท (ไม่เกิน 200 ตัวอักษร)'); end if;
+  if public._jstr(b, 'products') is null or public._jstr(b, 'products') <> all (public._p_products()) then perform public._fail('PT400', 'Products ไม่ถูกต้อง'); end if;
+  if public._jstr(b, 'status') is null or public._jstr(b, 'status') <> all (public._p_statuses()) then perform public._fail('PT400', 'Status ไม่ถูกต้อง'); end if;
+  if not (coalesce(v_month, '') = '' or v_month = any (public._p_months())) then perform public._fail('PT400', 'Month ไม่ถูกต้อง'); end if;
   select v into r.probability from unnest(public._p_probs()) v where abs(v - v_prob) < 1e-9;
-  if r.probability is null then perform public._fail('P0400', '% Probability ต้องเป็น 0/25/50/75/100 หรือ Non-active'); end if;
-  if v_est < 0 or v_est > 1000000000 then perform public._fail('P0400', 'EST Premium ไม่ถูกต้อง'); end if;
-  if v_comm < 0 or v_comm > 1 then perform public._fail('P0400', 'Comm. % ต้องอยู่ระหว่าง 0-100'); end if;
-  if v_mem < 0 or v_mem > 1000000 or v_mem <> trunc(v_mem) then perform public._fail('P0400', 'Member ไม่ถูกต้อง'); end if;
+  if r.probability is null then perform public._fail('PT400', '% Probability ต้องเป็น 0/25/50/75/100 หรือ Non-active'); end if;
+  if v_est < 0 or v_est > 1000000000 then perform public._fail('PT400', 'EST Premium ไม่ถูกต้อง'); end if;
+  if v_comm < 0 or v_comm > 1 then perform public._fail('PT400', 'Comm. % ต้องอยู่ระหว่าง 0-100'); end if;
+  if v_mem < 0 or v_mem > 1000000 or v_mem <> trunc(v_mem) then perform public._fail('PT400', 'Member ไม่ถูกต้อง'); end if;
   v_eff := public._jdate(public._jstr(b, 'effDate'), 'Eff. Date ไม่ถูกต้อง');
-  if exists (select 1 from unnest(v_quot) x where x <> all (ins)) then perform public._fail('P0400', 'Insurer-Quotations มีค่าที่ไม่อยู่ในรายการ'); end if;
-  if coalesce(v_ins, '') <> '' and v_ins <> all (ins) then perform public._fail('P0400', 'Insurer ไม่อยู่ในรายการ'); end if;
-  if r.probability = 1 and coalesce(v_ins, '') = '' then perform public._fail('P0400', 'เมื่อเลือก 100% (Won) ต้องเลือก Insurer ที่ปิดการขาย'); end if;
-  if char_length(coalesce(public._jstr(b, 'remark'), '')) > 1000 then perform public._fail('P0400', 'Remark ยาวเกินไป'); end if;
-  if char_length(coalesce(public._jstr(b, 'companyEn'), '')) > 200 then perform public._fail('P0400', 'Company (Eng) ยาวเกินไป (ไม่เกิน 200 ตัวอักษร)'); end if;
-  if char_length(coalesce(public._jstr(b, 'addressTh'), '')) > 500 or char_length(coalesce(public._jstr(b, 'addressEn'), '')) > 500 then perform public._fail('P0400', 'ที่อยู่ยาวเกินไป (ไม่เกิน 500 ตัวอักษร)'); end if;
-  if char_length(coalesce(public._jstr(b, 'businessType'), '')) > 200 then perform public._fail('P0400', 'Business Type ยาวเกินไป (ไม่เกิน 200 ตัวอักษร)'); end if;
-  if char_length(coalesce(public._jstr(b, 'contactTh'), '')) > 200 or char_length(coalesce(public._jstr(b, 'contactEn'), '')) > 200 then perform public._fail('P0400', 'Contact Person ยาวเกินไป (ไม่เกิน 200 ตัวอักษร)'); end if;
-  if char_length(v_tel) > 50 or char_length(v_mob) > 50 then perform public._fail('P0400', 'เบอร์โทรยาวเกินไป (ไม่เกิน 50 ตัวอักษร)'); end if;
-  if v_tel !~ tel_re or v_mob !~ tel_re then perform public._fail('P0400', 'เบอร์โทรใช้ได้เฉพาะตัวเลขและ + - ( ) . , # เว้นวรรค'); end if;
-  if public._trim(public._jstr(b, 'taxId')) !~ '^[0-9 -]{0,20}$' then perform public._fail('P0400', 'Tax ID ใช้ได้เฉพาะตัวเลข (ตัวเลขล้วน 13 หลักสำหรับนิติบุคคลไทย)'); end if;
-  if char_length(coalesce(public._jstr(b, 'nextAction'), '')) > 200 then perform public._fail('P0400', 'งานที่ต้องทำต่อยาวเกินไป (ไม่เกิน 200 ตัวอักษร)'); end if;
+  if exists (select 1 from unnest(v_quot) x where x <> all (ins)) then perform public._fail('PT400', 'Insurer-Quotations มีค่าที่ไม่อยู่ในรายการ'); end if;
+  if coalesce(v_ins, '') <> '' and v_ins <> all (ins) then perform public._fail('PT400', 'Insurer ไม่อยู่ในรายการ'); end if;
+  if r.probability = 1 and coalesce(v_ins, '') = '' then perform public._fail('PT400', 'เมื่อเลือก 100% (Won) ต้องเลือก Insurer ที่ปิดการขาย'); end if;
+  if char_length(coalesce(public._jstr(b, 'remark'), '')) > 1000 then perform public._fail('PT400', 'Remark ยาวเกินไป'); end if;
+  if char_length(coalesce(public._jstr(b, 'companyEn'), '')) > 200 then perform public._fail('PT400', 'Company (Eng) ยาวเกินไป (ไม่เกิน 200 ตัวอักษร)'); end if;
+  if char_length(coalesce(public._jstr(b, 'addressTh'), '')) > 500 or char_length(coalesce(public._jstr(b, 'addressEn'), '')) > 500 then perform public._fail('PT400', 'ที่อยู่ยาวเกินไป (ไม่เกิน 500 ตัวอักษร)'); end if;
+  if char_length(coalesce(public._jstr(b, 'businessType'), '')) > 200 then perform public._fail('PT400', 'Business Type ยาวเกินไป (ไม่เกิน 200 ตัวอักษร)'); end if;
+  if char_length(coalesce(public._jstr(b, 'contactTh'), '')) > 200 or char_length(coalesce(public._jstr(b, 'contactEn'), '')) > 200 then perform public._fail('PT400', 'Contact Person ยาวเกินไป (ไม่เกิน 200 ตัวอักษร)'); end if;
+  if char_length(v_tel) > 50 or char_length(v_mob) > 50 then perform public._fail('PT400', 'เบอร์โทรยาวเกินไป (ไม่เกิน 50 ตัวอักษร)'); end if;
+  if v_tel !~ tel_re or v_mob !~ tel_re then perform public._fail('PT400', 'เบอร์โทรใช้ได้เฉพาะตัวเลขและ + - ( ) . , # เว้นวรรค'); end if;
+  if public._trim(public._jstr(b, 'taxId')) !~ '^[0-9 -]{0,20}$' then perform public._fail('PT400', 'Tax ID ใช้ได้เฉพาะตัวเลข (ตัวเลขล้วน 13 หลักสำหรับนิติบุคคลไทย)'); end if;
+  if char_length(coalesce(public._jstr(b, 'nextAction'), '')) > 200 then perform public._fail('PT400', 'งานที่ต้องทำต่อยาวเกินไป (ไม่เกิน 200 ตัวอักษร)'); end if;
   v_next := public._jdate(public._jstr(b, 'nextDate'), 'วันติดตามครั้งถัดไปไม่ถูกต้อง');
-  if r.probability = 0 and coalesce(v_reason, '') <> all (public._p_lose_reasons()) then perform public._fail('P0400', 'เมื่อเลือก 0% (Lose) กรุณาเลือกเหตุผล'); end if;
-  if r.probability < 0 and coalesce(v_reason, '') <> all (public._p_pause_reasons()) then perform public._fail('P0400', 'เมื่อเลือก Non-active กรุณาเลือกเหตุผลที่พักไว้'); end if;
+  if r.probability = 0 and coalesce(v_reason, '') <> all (public._p_lose_reasons()) then perform public._fail('PT400', 'เมื่อเลือก 0% (Lose) กรุณาเลือกเหตุผล'); end if;
+  if r.probability < 0 and coalesce(v_reason, '') <> all (public._p_pause_reasons()) then perform public._fail('PT400', 'เมื่อเลือก Non-active กรุณาเลือกเหตุผลที่พักไว้'); end if;
 
   r.month := coalesce(v_month, ''); r.company := public._trim(v_company); r.products := b->>'products'; r.status := b->>'status';
   r.eff_date := v_eff; r.members := v_mem::int; r.est_premium := v_est; r.comm_pct := v_comm; r.insurer_quot := v_quot;
@@ -555,7 +555,7 @@ begin
   v_owner := old.owner_id;
   if v_sales <> old.sales or v_team <> old.team then
     o := public._owner_for(v_team, v_sales);
-    if o.id is null then perform public._fail('P0403', 'ทีมหรือ Sales ไม่ถูกต้อง/ไม่มีสิทธิ์'); end if;
+    if o.id is null then perform public._fail('PT403', 'ทีมหรือ Sales ไม่ถูกต้อง/ไม่มีสิทธิ์'); end if;
     v_owner := o.id;
   end if;
   r := public._p_parse(b);

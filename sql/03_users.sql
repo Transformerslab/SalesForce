@@ -32,22 +32,22 @@ begin
   u := public._me();
   if not public._module_ok(u, 'admin') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
   select * into t from public.profiles where username = p_id;
-  if not found then perform public._fail('P0404', 'ไม่พบผู้ใช้'); end if;
+  if not found then perform public._fail('PT404', 'ไม่พบผู้ใช้'); end if;
   select coalesce(array_agg(distinct x), '{}') into mods from jsonb_array_elements_text(coalesce(b->'modules', '[]'::jsonb)) x;
   foreach m in array mods loop
-    if m <> all (array['budget','prospect','admin']) then perform public._fail('P0400', 'โมดูลไม่ถูกต้อง'); end if;
+    if m <> all (array['budget','prospect','admin']) then perform public._fail('PT400', 'โมดูลไม่ถูกต้อง'); end if;
   end loop;
   v_role := b->>'role';
-  if v_role is null or v_role <> all (array['CEO','Manager','Member']) then perform public._fail('P0400', 'Role ไม่ถูกต้อง'); end if;
+  if v_role is null or v_role <> all (array['CEO','Manager','Member']) then perform public._fail('PT400', 'Role ไม่ถูกต้อง'); end if;
   v_active := coalesce((b->>'active')::boolean, false);
   v_team := case when v_role = 'CEO' then null else nullif(b->>'team', '') end;
-  if v_role <> 'CEO' and (v_team is null or v_team <> all (public._active_teams())) then perform public._fail('P0400', 'Team ไม่ถูกต้อง'); end if;
-  if t.pending and not v_active then perform public._fail('P0400', 'บัญชีที่รออนุมัติ: ใช้ปุ่ม อนุมัติ หรือ ปฏิเสธ'); end if;
+  if v_role <> 'CEO' and (v_team is null or v_team <> all (public._active_teams())) then perform public._fail('PT400', 'Team ไม่ถูกต้อง'); end if;
+  if t.pending and not v_active then perform public._fail('PT400', 'บัญชีที่รออนุมัติ: ใช้ปุ่ม อนุมัติ หรือ ปฏิเสธ'); end if;
   if not t.pending and t.team is not null and v_role <> 'CEO' and v_team is distinct from t.team then
-    perform public._fail('P0400', 'การย้ายทีมต้องทำในแท็บ "ทีมและลูกทีม" (ระบุเดือนที่มีผลและวิธีจัดการดีลที่ยังเปิดอยู่เพื่อเก็บประวัติ) — หน้านี้เปลี่ยนทีมของบัญชีที่ใช้งานแล้วไม่ได้');
+    perform public._fail('PT400', 'การย้ายทีมต้องทำในแท็บ "ทีมและลูกทีม" (ระบุเดือนที่มีผลและวิธีจัดการดีลที่ยังเปิดอยู่เพื่อเก็บประวัติ) — หน้านี้เปลี่ยนทีมของบัญชีที่ใช้งานแล้วไม่ได้');
   end if;
   if v_role = 'Manager' and exists (select 1 from public.profiles x where x.id <> t.id and x.role = 'Manager' and x.team = v_team and not x.pending and x.active) then
-    perform public._fail('P0409', 'ทีมนี้มี Manager อยู่แล้ว (1 ทีมต่อ 1 Manager) — ใช้ "เปลี่ยน Manager" ในแท็บ ทีมและลูกทีม');
+    perform public._fail('PT409', 'ทีมนี้มี Manager อยู่แล้ว (1 ทีมต่อ 1 Manager) — ใช้ "เปลี่ยน Manager" ในแท็บ ทีมและลูกทีม');
   end if;
   od := public._open_deals(t.username);
   if t.active and not v_active and od > 0 then
@@ -58,7 +58,7 @@ begin
   if nullif(btrim(coalesce(b->>'name', '')), '') is not null and btrim(b->>'name') <> t.name then
     new_name := btrim(b->>'name');
     perform public._check_display_name(new_name, 'ชื่อที่แสดงไม่ถูกต้อง (2–80 ตัวอักษร)');
-    if exists (select 1 from public.profiles x where x.id <> t.id and lower(x.name) = lower(new_name)) then perform public._fail('P0409', 'ชื่อที่แสดงซ้ำกับผู้ใช้อื่น'); end if;
+    if exists (select 1 from public.profiles x where x.id <> t.id and lower(x.name) = lower(new_name)) then perform public._fail('PT409', 'ชื่อที่แสดงซ้ำกับผู้ใช้อื่น'); end if;
   end if;
   if t.id = u.id and (not v_active or v_role <> t.role or not ('admin' = any(mods))) then
     perform public._log(u.username, 'ADMIN_USER', p_id, 'DENIED(self-lockout)');
@@ -87,8 +87,8 @@ begin
   u := public._me();
   if not public._module_ok(u, 'admin') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
   select * into t from public.profiles where username = p_id;
-  if not found then perform public._fail('P0404', 'ไม่พบผู้ใช้'); end if;
-  if not t.pending then perform public._fail('P0400', 'ปฏิเสธได้เฉพาะบัญชีที่รออนุมัติ (บัญชีที่ใช้งานแล้วให้ปิดการใช้งานแทน)'); end if;
+  if not found then perform public._fail('PT404', 'ไม่พบผู้ใช้'); end if;
+  if not t.pending then perform public._fail('PT400', 'ปฏิเสธได้เฉพาะบัญชีที่รออนุมัติ (บัญชีที่ใช้งานแล้วให้ปิดการใช้งานแทน)'); end if;
   delete from auth.users where id = t.id;   -- profiles ถูกลบตามด้วย cascade
   perform public._log(u.username, 'ADMIN_REJECT', p_id, 'OK', 'ปฏิเสธคำขอสมัคร');
   return jsonb_build_object('ok', true);
@@ -100,9 +100,9 @@ begin
   u := public._me();
   if not public._module_ok(u, 'admin') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
   select * into t from public.profiles where username = p_id;
-  if not found then perform public._fail('P0404', 'ไม่พบผู้ใช้'); end if;
-  if t.id = u.id then perform public._fail('P0400', 'รีเซ็ตรหัสผ่านตัวเองไม่ได้ — ใช้ เปลี่ยนรหัสผ่าน แทน'); end if;
-  if t.pending then perform public._fail('P0400', 'บัญชีนี้ยังรออนุมัติ'); end if;
+  if not found then perform public._fail('PT404', 'ไม่พบผู้ใช้'); end if;
+  if t.id = u.id then perform public._fail('PT400', 'รีเซ็ตรหัสผ่านตัวเองไม่ได้ — ใช้ เปลี่ยนรหัสผ่าน แทน'); end if;
+  if t.pending then perform public._fail('PT400', 'บัญชีนี้ยังรออนุมัติ'); end if;
   rb := extensions.gen_random_bytes(12);
   for i in 0..11 loop temp := temp || substr(alphabet, (get_byte(rb, i) % length(alphabet)) + 1, 1); end loop;
   temp := temp || '7a';
