@@ -818,7 +818,7 @@ async function tLoad(){
   TG.del=[];
   if(TG.mode==='team'){
     const r=await api('/api/bgt/targets?year='+TG.year); if(r.status!==200){$('#tBody').innerHTML=`<div class="err">${esc(r.data?.error||'โหลดไม่สำเร็จ')}</div>`;return}
-    TG.lines=r.data.lines.map(l=>({id:l.Id,team:l.team,product:l.product,biz:l.biz,label:`${l.team} (${l.product})`,sec:l.biz,prem:l.prem.slice(),comm:l.comm.slice(),updatedAt:l.updatedAt||'',canEdit:l.canEdit}));
+    TG.lines=r.data.lines.map(l=>({id:l.id,team:l.team,product:l.product,biz:l.biz,label:`${l.team} (${l.product})`,sec:l.biz,prem:l.prem.slice(),comm:l.comm.slice(),updatedAt:l.updatedAt||'',canEdit:l.canEdit}));
   } else {
     const r=await api(`/api/bgt/ind-targets?year=${TG.year}&team=${encodeURIComponent(TG.team)}`); if(r.status!==200){$('#tBody').innerHTML=`<div class="err">${esc(r.data?.error||'โหลดไม่สำเร็จ')}</div>`;return}
     TG.lines=r.data.rows.map(l=>({memberId:l.memberId,label:l.name,sec:'ind',prem:l.prem.slice(),comm:l.comm.slice(),updatedAt:l.updatedAt||'',canEdit:true}));

@@ -93,7 +93,18 @@
     ['GET', /^\/api\/prospects$/, (m, b, q) => rpc('api_prospects', { q })],
     ['POST', /^\/api\/prospects$/, (m, b) => rpc('api_prospect_create', { b: b || {} })],
     ['PUT', /^\/api\/prospects\/([^/]+)$/, (m, b) => rpc('api_prospect_update', { p_id: dec(m[1]), b: b || {} })],
-    ['DELETE', /^\/api\/prospects\/([^/]+)$/, (m) => rpc('api_prospect_delete', { p_id: dec(m[1]) })]
+    ['DELETE', /^\/api\/prospects\/([^/]+)$/, (m) => rpc('api_prospect_delete', { p_id: dec(m[1]) })],
+    // Budget (ระยะที่ 3)
+    ['GET', /^\/api\/bgt\/meta$/, () => rpc('api_bgt_meta')],
+    ['GET', /^\/api\/bgt\/targets$/, (m, b, q) => rpc('api_bgt_targets', { q })],
+    ['PUT', /^\/api\/bgt\/targets$/, (m, b, q) => rpc('api_bgt_targets_save', { q, b: b || {} })],
+    ['POST', /^\/api\/bgt\/targets\/copy-prev$/, (m, b, q) => rpc('api_bgt_targets_copy_prev', { q })],
+    ['GET', /^\/api\/bgt\/ind-targets$/, (m, b, q) => rpc('api_bgt_ind_targets', { q })],
+    ['PUT', /^\/api\/bgt\/ind-targets$/, (m, b, q) => rpc('api_bgt_ind_targets_save', { q, b: b || {} })],
+    ['GET', /^\/api\/bgt\/actuals$/, (m, b, q) => rpc('api_bgt_actuals', { q })],
+    ['PUT', /^\/api\/bgt\/actuals$/, (m, b) => rpc('api_bgt_actuals_save', { b: b || {} })],
+    ['POST', /^\/api\/bgt\/clear-sample$/, () => rpc('api_bgt_clear_sample')],
+    ['GET', /^\/api\/bgt\/performance$/, (m, b, q) => rpc('api_bgt_performance', { q })]
   ];
   const PUBLIC = [/^\/api\/login$/, /^\/api\/register$/, /^\/api\/logout$/, /^\/api\/demo-users$/, /^\/api\/me$/];
 
