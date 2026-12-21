@@ -1,5 +1,5 @@
 -- Sales Force on Supabase -- 04: ทีม (พื้นฐาน) + ชื่อหัวข้อ/ลำดับเมนู
--- หมายเหตุ: การย้ายทีมล่วงหน้า / Manager / โอนดีล (แท็บ "ทีมและลูกทีม" ส่วนที่เหลือ) จะเพิ่มในระยะที่ 4
+-- หมายเหตุ: การย้ายทีมล่วงหน้า / Manager / โอนดีล / เรียงลำดับทีม อยู่ใน 07_team_moves.sql (แทนที่ api_admin_teams ของไฟล์นี้)
 
 -- จำนวนข้อมูลที่อ้างอิงทีม (ระยะถัดไปจะแทนที่ด้วยการนับ prospects / เป้า / ยอดจริง / ประวัติ)
 create or replace function public._team_refs(p_team text) returns jsonb language sql stable security definer set search_path = public, pg_temp as $$

@@ -134,7 +134,7 @@ begin
   end if;
 end $$;
 
--- ประวัติที่มีผล (ระยะที่ 4 จะรวมการย้ายทีมล่วงหน้าที่ยังไม่ถึงเดือนที่มีผลเข้าไปด้วย)
+-- ประวัติที่มีผล (07_team_moves.sql แทนที่ให้รวมการย้ายทีมล่วงหน้าที่ยังไม่ถึงเดือนที่มีผล)
 create or replace function public._eff_hists() returns table(kind text, user_id uuid, team text, from_ym text, to_ym text)
 language sql stable security definer set search_path = public, pg_temp as $$
   select h.kind, h.user_id, h.team, h.from_ym, h.to_ym from public.member_history h

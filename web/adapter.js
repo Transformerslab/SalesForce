@@ -83,6 +83,11 @@
     ['POST', /^\/api\/admin\/teams$/, (m, b) => rpc('api_admin_create_team', { b: b || {} })],
     ['PUT', /^\/api\/admin\/teams\/([^/]+)$/, (m, b) => rpc('api_admin_update_team', { p_id: dec(m[1]), b: b || {} })],
     ['DELETE', /^\/api\/admin\/teams\/([^/]+)$/, (m) => rpc('api_admin_delete_team', { p_id: dec(m[1]) })],
+    ['POST', /^\/api\/admin\/teams\/reorder$/, (m, b) => rpc('api_admin_reorder_teams', { b: b || {} })],
+    ['POST', /^\/api\/admin\/teams\/transfer$/, (m, b, q) => rpc('api_admin_team_transfer', { q, b: b || {} })],
+    ['DELETE', /^\/api\/admin\/teams\/moves\/(\d+)$/, (m) => rpc('api_admin_cancel_move', { p_id: +m[1] })],
+    ['POST', /^\/api\/admin\/teams\/([^/]+)\/manager$/, (m, b) => rpc('api_admin_team_manager', { p_id: dec(m[1]), b: b || {} })],
+    ['POST', /^\/api\/admin\/users\/([^/]+)\/transfer-deals$/, (m, b) => rpc('api_admin_transfer_deals', { p_id: dec(m[1]), b: b || {} })],
     ['GET', /^\/api\/admin\/audit$/, () => rpc('api_admin_audit')],
     // ---- Prospect (ระยะที่ 2) ----
     ['GET', /^\/api\/prospects\/meta$/, () => rpc('api_prospects_meta')],
