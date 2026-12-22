@@ -40,7 +40,7 @@
   const dec = decodeURIComponent;
   const notYet = () => json(501, { error: 'ฟังก์ชันนี้ยังไม่ได้ย้ายมาใช้กับ Supabase (อยู่ในแผนระยะถัดไป)' });
 
-  // Export CSV: ฟังก์ชันในฐานข้อมูลคืน {filename, csv} แปลงเป็นไฟล์ให้หน้าเว็บดาวน์โหลด
+  // Export: ฟังก์ชันในฐานข้อมูลตรวจสิทธิ์แล้วคืน {filename, csv} หน้าเว็บแปลงเป็น .xlsx ที่มีชนิดข้อมูลจริง (web/xlsx-write.js)
   async function csv(fn, args) {
     const { data, error } = await sb.rpc(fn, args || {});
     if (error) return fromErr(error);

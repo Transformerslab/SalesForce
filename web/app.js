@@ -130,6 +130,9 @@ const probLabel=p=>{const x=PM.probabilities.find(v=>Math.abs(v.value-p)<1e-9);r
 const opt=(arr,cur,all='All')=>`<option value="All">${all}</option>`+arr.map(v=>{const val=typeof v==='object'?v.value:v,lab=typeof v==='object'?v.label:v;return `<option value="${esc(val)}" ${String(val)===String(cur)?'selected':''}>${esc(lab)}</option>`}).join('');
 let pTab=null, DT='All';
 const refreshView=()=>({today:renderToday,dash:renderDash,list:loadP})[pTab]();
+// ชนิดคอลัมน์ของไฟล์ Export Prospect (คอลัมน์ที่ไม่ระบุ = Text รวมเบอร์โทร/เลขผู้เสียภาษี เพื่อไม่ให้เลข 0 นำหน้าหาย)
+const P_XCOLS={'Month':{t:'plain'},'Company (TH)':{t:'text',w:34},'Company (Eng)':{t:'text',w:30},'Address (TH)':{t:'text',w:30},'Address (Eng)':{t:'text',w:30},'Eff. Date':{t:'date'},'Member':{t:'int'},'EST Premium':{t:'money'},'Comm. %':{t:'pct'},'EST Comm.':{t:'money'},'Insurer - Quotations':{t:'text',w:22},'% Probability':{t:'pct0',w:14},'Stage':{t:'text',w:20},'Remark / Action':{t:'text',w:40},'Next Action':{t:'text',w:28},'Next Date':{t:'date'},'FC Prem':{t:'money'},'FC Comm.':{t:'money'}};
+const xname=n=>{const d=new Date(),z=v=>String(v).padStart(2,'0'); return `${n}-${d.getFullYear()}${z(d.getMonth()+1)}${z(d.getDate())}.xlsx`};
 async function renderProspect(){
   const r=await api('/api/prospects/meta'); if(r.status!==200){$('#page').innerHTML=`<div class="box err">${esc(r.data?.error||'เปิดไม่ได้')}</div>`;return}
   PM=r.data; page=1;
@@ -209,7 +212,7 @@ function renderProspectList(){
      ${salesSel}
      <div><label>ค้นหา (บริษัท/ผู้ติดต่อ/Tax ID/Remark)</label><input data-f="q" value="${esc(F.q)}" placeholder="พิมพ์เพื่อค้นหา"></div>
      <button class="sec" id="clr">ล้างตัวกรอง</button><span style="flex:1"></span>
-     ${PM.canExport?'<button class="sec" id="exp">Export CSV</button>':''}<button class="act" id="add">+ เพิ่ม Prospect</button></div></div>
+     ${PM.canExport?'<button class="sec" id="exp">Export Excel</button>':''}<button class="act" id="add">+ เพิ่ม Prospect</button></div></div>
    <details class="box"><summary><b>สรุปรายเดือน</b> <span class="hint">(ตามตัวกรองทั้งหมด ยกเว้น Month)</span></summary><div id="monBody"></div></details>
    <div class="box"><div class="prospect-table-head"><h3>รายการ Prospect</h3><label>คอลัมน์ที่แสดง<select id="density"><option value="compact">ติดตามงาน</option><option value="full">ทุกคอลัมน์</option></select></label></div><div class="tbl" id="ptblWrap"><table id="tbl"></table></div><div class="pcards" id="pcards"></div><div class="pager" id="pager"></div><div class="err" id="listErr"></div></div>`;
   const density = $('#density');
@@ -229,7 +232,8 @@ function renderProspectList(){
   $('#dueBar').onclick=e=>{const b=e.target.closest('[data-due]'); if(!b) return; F.due=b.dataset.due; page=1; loadP()};
   if($('#exp')) $('#exp').onclick=async()=>{ const r=await fetch('/api/prospects/export.csv?'+qs(),{headers:H});
     if(!r.ok){let d=null;try{d=await r.json()}catch{} $('#listErr').textContent=d?.error||('Export ไม่สำเร็จ ('+r.status+')');return}
-    const a=document.createElement('a'); a.href=URL.createObjectURL(await r.blob()); a.download='prospects.csv'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
+    const [hd,...rows]=SFXlsxOut.parseCsv(await r.text());
+    await SFXlsxOut.download(xname('prospects'),[{name:'Prospect',cols:hd.map(h=>({h,...(P_XCOLS[h]||{t:'text'})})),rows}])};
   loadP();
 }
 function nextCell(p){
@@ -438,11 +442,6 @@ const pn=s=>{s=String(s??'').trim(); if(s==='') return null; if(s==='-') return 
 const fv=(v,z)=>v==null?'':(z&&Number(v)===0?'':Number(v).toLocaleString('en-US',{maximumFractionDigits:2}));
 const periodText=d=>d.period==='month'?`เดือน ${MTH[d.month-1]} ${d.year}`:d.period==='quarter'?`ไตรมาส ${d.label} ${d.year} (${MTH[d.months[0]-1]}–${MTH[d.months[2]-1]})`:d.period==='ytd'?`YTD ${MTH[0]}–${MTH[d.month-1]} ${d.year}`:`ทั้งปี ${d.year}`;
 const toast=(t,k='ok')=>{const m=$('#bmsg'); if(m){m.className=k==='ok'?'tgt-msg ok':'tgt-msg bad'; m.textContent=t; m.scrollIntoView({block:'nearest'})}};
-function csvDownload(name,rows){
-  const cell=v=>{let s=String(v??''); if(/^[=+\-@\t\r]/.test(s)&&isNaN(Number(s))) s="'"+s; return '"'+s.replace(/"/g,'""')+'"'};
-  const blob=new Blob(['﻿'+rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
-  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500);
-}
 async function renderBudget(){
   const r=await api('/api/bgt/meta'); if(r.status!==200){$('#page').innerHTML=`<div class="box err">${esc(r.data?.error||'เปิดไม่ได้')}</div>`;return}
   BM=r.data; BDIRTY=false;
@@ -569,13 +568,16 @@ async function bPerf(){
   };
   let h=`<div class="tgt-sub">${periodText(d)} · ${kn}</div>`;
   if(d.teams.length) h+=`<div class="tgt-panel"><h2>รายทีม</h2><div class="tgt-scroll"><table><thead><tr><th>Team</th><th>Division</th><th>เป้า</th><th>ยอดจริง</th><th>Achievement</th><th>ยังขาด</th><th>สถานะ</th><th>อัปเดตล่าสุด</th></tr></thead><tbody>${d.teams.map(t=>{const b=kind==='prem'?t.budgetPrem:t.budgetComm,a=kind==='prem'?t.actualPrem:t.actualComm,ac=kind==='prem'?t.achPrem:t.achComm;return `<tr><td><b>${esc(t.team)}</b></td><td>${esc(t.division)}</td><td>${bz(b)}</td><td>${t.hasData?bn(a):'-'}</td><td>${bp(ac)}</td><td>${b>0?bn(Math.max(b-a,0)):'-'}</td><td>${chip(StatusLike(ac,b>0,t.hasData))}</td><td>${esc((t.lastUpdated||'').slice(0,16)||'-')}</td></tr>`}).join('')}</tbody></table></div></div>`;
-  h+=`<div class="tgt-panel"><div class="tgt-tool"><h2>รายบุคคล</h2><div class="tgt-tool"><input id="pq" type="search" placeholder="ค้นหาชื่อ/ทีม" aria-label="ค้นหา" value="${esc(PS.q)}">${isMgr()?'<button type="button" class="sec" id="pExp">Export CSV</button>':''}</div></div>
+  h+=`<div class="tgt-panel"><div class="tgt-tool"><h2>รายบุคคล</h2><div class="tgt-tool"><input id="pq" type="search" placeholder="ค้นหาชื่อ/ทีม" aria-label="ค้นหา" value="${esc(PS.q)}">${isMgr()?'<button type="button" class="sec" id="pExp">Export Excel</button>':''}</div></div>
    <div class="tgt-scroll"><table><thead id="pth"></thead><tbody id="ptb"></tbody></table></div>
    <p class="tgt-note">Achievement % = ยอดจริง ÷ เป้ารายบุคคล · % ต่อเป้าทีม = ยอดจริงรายบุคคล ÷ เป้าทีม · % ของยอดทีม = ยอดจริงรายบุคคล ÷ ยอดจริงรวมทีม (คนละฐานคำนวณ) · ไม่มีเป้ารายบุคคล = No Target, ยังไม่บันทึกยอด = No Data (ไม่นับเป็น Critical)</p></div>`;
   $('#bres').outerHTML=`<div id="bres">${h}</div>`; draw();
   $('#pth').onclick=e=>{const t=e.target.closest('[data-s]'); if(!t) return; if(PS.col===t.dataset.s) PS.dir*=-1; else {PS.col=t.dataset.s;PS.dir=1} draw()};
   $('#pq').oninput=e=>{PS.q=e.target.value; draw()};
-  if($('#pExp')) $('#pExp').onclick=()=>csvDownload(`performance-${d.year}-${d.label}-${kind}.csv`,[['Rank','Sales','Team','Individual Target','Actual '+kn,'Achievement %','Team Target Contribution %','Sales Contribution %','Remaining','Status','Last Updated'],...rows.map(r=>[r._rank??'',r.name,r.team,r.hasTarget?r._t:'',r.hasData?r._a:'',r.hasTarget?r._ach??'':'',r.hasData?r._tc??'':'',r.hasData?r._sc??'':'',r._rem??'',r.status,r.lastUpdated||''])]);
+  const pc=v=>v==null?'':+(v/100).toFixed(6);   // หน้าจอใช้หน่วย % (80.56) Excel ใช้สัดส่วน (0.8056)
+  if($('#pExp')) $('#pExp').onclick=()=>SFXlsxOut.download(`performance-${d.year}-${d.label}-${kind}.xlsx`,[{name:'Performance',
+    cols:[{h:'Rank',t:'plain'},{h:'Sales',t:'text',w:26},{h:'Team',t:'text',w:10},{h:'Individual Target',t:'money',w:18},{h:'Actual '+kn,t:'money',w:20},{h:'Achievement %',t:'pct',w:15},{h:'Team Target Contribution %',t:'pct',w:27},{h:'Sales Contribution %',t:'pct',w:21},{h:'Remaining',t:'money'},{h:'Status',t:'text'},{h:'Last Updated',t:'datetime'}],
+    rows:rows.map(r=>[r._rank,r.name,r.team,r.hasTarget?r._t:'',r.hasData?r._a:'',r.hasTarget?pc(r._ach):'',r.hasData?pc(r._tc):'',r.hasData?pc(r._sc):'',r._rem,r.status,r.lastUpdated])}]);
 }
 // ===== อันดับ (Leaderboard) =====
 let RK={scope:'ind',crit:'a_prem'};
@@ -643,7 +645,7 @@ async function bTarget(){
   b.innerHTML=`<div class="tgt-panel tgt-filters"><div><label for="tY">ปีงบ</label><select id="tY">${BM.years.map(y=>`<option ${y===TG.year?'selected':''}>${y}</option>`).join('')}</select></div>
    <div><label>รูปแบบ</label><div class="tgt-seg" id="tM"><button type="button" data-m="team" class="${TG.mode==='team'?'on':''}">เป้าทีม (Team / Product / NB-RW)</button><button type="button" data-m="ind" class="${TG.mode==='ind'?'on':''}">เป้ารายบุคคล (ไม่บังคับ)</button></div></div>
    ${TG.mode==='ind'&&bWide()?`<div><label for="tT">ทีม</label><select id="tT">${BM.manageTeams.map(t=>`<option ${t===TG.team?'selected':''}>${t}</option>`).join('')}</select></div>`:''}
-   <div class="tgt-actions"><button type="button" class="act" id="tSave">บันทึกทั้งหมด</button>${TG.mode==='team'?'<button type="button" class="sec" id="tCopy">คัดลอกเป้าจากปีก่อน</button>':''}<button type="button" class="sec" id="tExp">Export CSV</button></div></div>
+   <div class="tgt-actions"><button type="button" class="act" id="tSave">บันทึกทั้งหมด</button>${TG.mode==='team'?'<button type="button" class="sec" id="tCopy">คัดลอกเป้าจากปีก่อน</button>':''}<button type="button" class="sec" id="tExp">Export Excel</button></div></div>
    <div id="tBody" class="tgt-panel">กำลังโหลด…</div>`;
   $('#tY').onchange=e=>{if(BDIRTY&&!confirm('มีข้อมูลที่ยังไม่ได้บันทึก ต้องการทิ้งการแก้ไขหรือไม่?')){e.target.value=TG.year;return} BDIRTY=false; TG.year=+e.target.value; bTarget()};
   $('#tM').onclick=e=>{const x=e.target.closest('[data-m]'); if(!x||x.dataset.m===TG.mode) return; if(BDIRTY&&!confirm('มีข้อมูลที่ยังไม่ได้บันทึก ต้องการทิ้งการแก้ไขหรือไม่?')) return; BDIRTY=false; TG.mode=x.dataset.m; bTarget()};
@@ -698,10 +700,10 @@ async function tCopy(){
   if(r.status===200){toast(`คัดลอกแล้ว ${r.data.copied} แถว (ข้าม ${r.data.skipped} แถวที่มีอยู่แล้ว)`); await tLoad()} else toast(r.data?.error||'คัดลอกไม่สำเร็จ','bad');
 }
 function tExport(){
-  tFlush(); const hdr=['Team','Product','Type',...MTH.map((_,i)=>'M'+(i+1)),'Total'];
-  const rows=[]; ['prem','comm'].forEach(k=>{rows.push([k==='prem'?'PREMIUM TARGET':'COMMISSION TARGET',TG.year]); rows.push(TG.mode==='team'?hdr:['Sales','','',...hdr.slice(3)]);
-    TG.lines.forEach(l=>rows.push([TG.mode==='team'?l.team:l.label,l.product||'',l.biz||'',...l[k],l[k].reduce((a,b)=>a+b,0)])); rows.push([])});
-  csvDownload(`target-${TG.mode}-${TG.year}.csv`,rows);
+  tFlush(); const team=TG.mode==='team';
+  const cols=[...(team?[{h:'Team',t:'text',w:10},{h:'Product',t:'text',w:12},{h:'Type',t:'text',w:8}]:[{h:'Sales',t:'text',w:26},{h:'Team',t:'text',w:10}]),...MTH.map((_,i)=>({h:'M'+(i+1),t:'money',w:15})),{h:'Total',t:'money',w:17}];
+  SFXlsxOut.download(`target-${TG.mode}-${TG.year}.xlsx`,[['prem','Premium'],['comm','Commission']].map(([k,n])=>({name:`${n} Target ${TG.year}`,cols,
+    rows:TG.lines.map(l=>[...(team?[l.team,l.product,l.biz]:[l.label,TG.team]),...l[k],l[k].reduce((a,b)=>a+b,0)])})));
 }
 // ===== กรอกยอดจริง =====
 let EF=null;
@@ -711,7 +713,7 @@ async function bEntry(){
   b.innerHTML=`<div class="tgt-panel tgt-filters"><div><label for="eY">ปี</label><select id="eY">${BM.years.map(y=>`<option ${y===EF.year?'selected':''}>${y}</option>`).join('')}</select></div>
    <div><label for="eM">เดือน</label><select id="eM">${MTH.map((m,i)=>`<option value="${i+1}" ${i+1===EF.month?'selected':''}>${m}</option>`).join('')}</select></div>
    ${bWide()?`<div><label for="eT">ทีม</label><select id="eT">${BM.manageTeams.map(t=>`<option ${t===EF.team?'selected':''}>${t}</option>`).join('')}</select></div>`:`<div><label>ทีม</label><b class="tgt-fix">${esc(EF.team)}</b></div>`}
-   <div class="tgt-actions"><button type="button" class="act" id="eSave">บันทึกทั้งหมด</button><button type="button" class="sec" id="eExp">Export CSV</button>${BM.canClearSample&&BM.sampleCount>0?'<button type="button" class="sec" id="eClr">ล้างข้อมูลตัวอย่าง</button>':''}</div></div>
+   <div class="tgt-actions"><button type="button" class="act" id="eSave">บันทึกทั้งหมด</button><button type="button" class="sec" id="eExp">Export Excel</button>${BM.canClearSample&&BM.sampleCount>0?'<button type="button" class="sec" id="eClr">ล้างข้อมูลตัวอย่าง</button>':''}</div></div>
    <div id="eBody" class="tgt-panel">กำลังโหลด…</div>`;
   const chg=(id,k,num)=>{$(id).onchange=e=>{if(BDIRTY&&!confirm('มีข้อมูลที่ยังไม่ได้บันทึก ต้องการทิ้งการแก้ไขหรือไม่?')){e.target.value=EF[k];return} BDIRTY=false; EF[k]=num?+e.target.value:e.target.value; bEntry()}};
   chg('#eY','year',1); chg('#eM','month',1); if($('#eT')) chg('#eT','team');
@@ -746,10 +748,11 @@ async function eSave(){
   if(r.status===200){BDIRTY=false; toast(`บันทึกแล้ว (${r.data.saved} รายการที่มีการเปลี่ยนแปลง)`); const m=await api('/api/bgt/meta'); if(m.status===200) BM=m.data; bEntry()} else toast(`บันทึกไม่สำเร็จ (${r.status}): ${r.data?.error||''}`+(r.status===409?' — กดแท็บนี้ใหม่เพื่อโหลดข้อมูลล่าสุด':''),'bad');
 }
 function eExport(){
-  const rows=[['Sales','NB Premium','RW Premium','Total Premium','NB Commission','RW Commission','Total Commission','Remark','Updated By','Updated At']];
-  $('#eBody table').querySelectorAll('tbody tr[data-row]').forEach(tr=>{const r=EF.rows[+tr.dataset.idx]; const g=c=>pn(tr.querySelector(`.tgt-in[data-m="${c}"]`).value); const a=g(0),b=g(1),c=g(3),d=g(4);
-    rows.push([r.name,a??'',b??'',(a||0)+(b||0),c??'',d??'',(c||0)+(d||0),tr.querySelector('.rm').value,r.updatedBy||'',r.updatedAt||''])});
-  csvDownload(`actual-${EF.team}-${EF.year}-${String(EF.month).padStart(2,'0')}.csv`,rows);
+  const rows=[];
+  $('#eBody table').querySelectorAll('tbody tr[data-row]').forEach(tr=>{const r=EF.rows[+tr.dataset.idx]; const g=c=>{const x=tr.querySelector(`.tgt-in[data-m="${c}"]`).value,v=pn(x); return Number.isNaN(v)?x:v}; const a=g(0),b=g(1),c=g(3),d=g(4),sum=(x,y)=>(Number(x)||0)+(Number(y)||0);
+    rows.push([r.name,a,b,sum(a,b),c,d,sum(c,d),tr.querySelector('.rm').value,r.updatedBy,r.updatedAt])});
+  SFXlsxOut.download(`actual-${EF.team}-${EF.year}-${String(EF.month).padStart(2,'0')}.xlsx`,[{name:`Actual ${EF.year}-${String(EF.month).padStart(2,'0')}`,
+    cols:[{h:'Sales',t:'text',w:26},...['NB Premium','RW Premium','Total Premium','NB Commission','RW Commission','Total Commission'].map(h=>({h,t:'money',w:18})),{h:'Remark',t:'text',w:34},{h:'Updated By',t:'text'},{h:'Updated At',t:'datetime'}],rows}]);
 }
 async function eClear(){
   if(!confirm('ล้างข้อมูลตัวอย่างทั้งหมด (ยอดจริงตัวอย่าง + เป้ารายบุคคลตัวอย่าง)? เป้าทีมที่นำเข้าจาก Excel และข้อมูลที่ผู้ใช้กรอกเองจะไม่ถูกลบ')) return;
