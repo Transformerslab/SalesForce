@@ -100,6 +100,8 @@ alter table public.teams drop constraint if exists teams_division_check;
 alter table public.teams drop constraint if exists teams_product_check;
 -- ชื่อตำแหน่งที่ Admin ตั้งเพิ่ม (ว่าง = ใช้ชื่อเดียวกับ role) -- สิทธิ์ทั้งหมดยังตรวจจาก role เท่านั้น
 alter table public.profiles add column if not exists pos_name text;
+-- ระยะที่ 10: สิทธิ์ Export ข้อมูล ให้เป็นรายคนโดย Admin (เริ่มต้น = ไม่ได้ / Admin ได้เสมอ)
+alter table public.profiles add column if not exists can_export boolean not null default false;
 
 -- ระยะที่ 7: audit แสดงข้อมูลก่อน/หลังแก้ไข
 alter table public.audit_log add column if not exists before jsonb;

@@ -62,6 +62,8 @@ begin
   reset role;
   perform t.ok(exists (select 1 from public.audit_log where usr = 'p2nomod' and action = 'ACCESS' and target = 'prospect' and result = 'DENIED(module)'), 'audit บันทึกการเข้าถึงโมดูล prospect ที่ถูกปฏิเสธ');
 
+  update public.profiles set can_export = true where username in ('p2ceo', 'p2ma');   -- ระยะที่ 10: Export ต้องให้สิทธิ์รายคน
+
   -- ===== 3) meta =====
   perform t.as_user('p2ceo');
   r := public.api_prospects_meta();

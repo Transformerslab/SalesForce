@@ -96,6 +96,7 @@ begin
   d1 := t.deal('p7a1', 'บริษัท เจ็ดเอ จำกัด');
   d2 := t.deal('p7b1', 'บริษัท เจ็ดบี จำกัด');
   d3 := t.deal('p7c1', 'บริษัท เจ็ดซี จำกัด');
+  reset role; update public.profiles set can_export = true where username = 'p7sm';
   perform t.as_user('p7sm');
   r := public.api_prospects_meta();
   perform t.ok(r->'teams' = '["T7A","T7B"]'::jsonb and (r->>'canExport')::boolean and not (r->>'canRestore')::boolean, 'Senior Manager: ทีมที่เลือกได้ = ทีมที่ขึ้นกับตน');

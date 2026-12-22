@@ -23,7 +23,7 @@ begin
   d := jsonb_build_object(
     'teams', public._bk_rows('teams', 'x.ord, x.name'),
     'profiles', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'username', p.username, 'name', p.name, 'role', p.role, 'position', p.pos_name, 'team', p.team, 'type', p.sales_type, 'deletedAt', p.deleted_at,
-        'modules', to_jsonb(p.modules), 'active', p.active, 'pending', p.pending, 'mustChange', p.must_change, 'placeholder', p.placeholder, 'createdAt', p.created_at)
+        'modules', to_jsonb(p.modules), 'canExport', p.can_export, 'active', p.active, 'pending', p.pending, 'mustChange', p.must_change, 'placeholder', p.placeholder, 'createdAt', p.created_at)
         order by p.username), '[]'::jsonb) from public.profiles p),
     'team_access', public._bk_rows('team_access', 'x.user_id, x.team_id'),
     'ui_config', public._bk_rows('ui_config', 'x.key'),

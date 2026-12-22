@@ -41,6 +41,11 @@ create or replace function public._has(u public.profiles, m text) returns boolea
   select m = any(u.modules)
 $$;
 
+-- Export ข้อมูลได้ไหม (ระยะที่ 10): Admin ได้เสมอ คนอื่นต้องให้ Admin ติ๊กให้
+create or replace function public._can_export(u public.profiles) returns boolean language sql immutable as $$
+  select u.role = 'Admin' or u.can_export
+$$;
+
 -- ---------- รายการตัวเลือก (ระยะที่ 9) ----------
 -- ชื่อทั้งหมดของรายการหนึ่งตามลำดับ (p_active = เฉพาะที่เปิดใช้)
 create or replace function public._m_names(p_kind text, p_active boolean default false) returns text[] language sql stable security definer set search_path = public, pg_temp as $$
@@ -175,7 +180,7 @@ create trigger on_auth_user_deleted after delete on auth.users for each row exec
 
 create or replace function public._me_view(u public.profiles) returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
   select jsonb_build_object('id', u.username, 'name', u.name, 'role', u.role, 'position', coalesce(u.pos_name, u.role), 'team', u.team, 'type', u.sales_type, 'modules', to_jsonb(u.modules),
-    'scopeTeams', to_jsonb(public._scope_teams(u)), 'seesAll', public._sees_all(u),
+    'scopeTeams', to_jsonb(public._scope_teams(u)), 'seesAll', public._sees_all(u), 'canExport', public._can_export(u),
     'mustChange', u.must_change,
     'pending', case when 'admin' = any(u.modules) then (select count(*) from public.profiles where pending) else 0 end)
 $$;

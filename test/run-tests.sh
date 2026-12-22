@@ -9,7 +9,7 @@ export PGCLIENTENCODING=UTF8
 $PSQL -q -c "drop database if exists sf" -c "create database sf" >/dev/null 2>&1
 files=("$root/test/00_stub_supabase.sql")
 for f in $(ls "$root"/sql/*.sql | grep -v '/_all.sql$' | sort); do files+=("$f"); done
-for f in $(ls "$root"/test/*_test.sql | sort); do files+=("$f"); done
+for f in $(ls "$root"/test/*_test.sql | sort -V); do files+=("$f"); done
 out="$(for f in "${files[@]}"; do $PSQL -d sf -q -f "$f" 2>&1; done)"
 lines="$(printf '%s\n' "$out" | grep -E 'PASS:|FAIL:|ERROR' | sed -E 's/^psql.*(NOTICE|ERROR):[[:space:]]+/\1 /')"
 printf '%s\n' "$lines"

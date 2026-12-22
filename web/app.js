@@ -573,14 +573,14 @@ async function bPerf(){
   };
   let h=`<div class="tgt-sub">${periodText(d)} · ${kn}</div>`;
   if(d.teams.length) h+=`<div class="tgt-panel"><h2>รายทีม</h2><div class="tgt-scroll"><table><thead><tr><th>Team</th><th>Division</th><th>เป้า</th><th>ยอดจริง</th><th>Achievement</th><th>ยังขาด</th><th>สถานะ</th><th>อัปเดตล่าสุด</th></tr></thead><tbody>${d.teams.map(t=>{const b=kind==='prem'?t.budgetPrem:t.budgetComm,a=kind==='prem'?t.actualPrem:t.actualComm,ac=kind==='prem'?t.achPrem:t.achComm;return `<tr><td><b>${esc(t.team)}</b></td><td>${esc(t.division)}</td><td>${bz(b)}</td><td>${t.hasData?bn(a):'-'}</td><td>${bp(ac)}</td><td>${b>0?bn(Math.max(b-a,0)):'-'}</td><td>${chip(StatusLike(ac,b>0,t.hasData))}</td><td>${esc((t.lastUpdated||'').slice(0,16)||'-')}</td></tr>`}).join('')}</tbody></table></div></div>`;
-  h+=`<div class="tgt-panel"><div class="tgt-tool"><h2>รายบุคคล</h2><div class="tgt-tool"><input id="pq" type="search" placeholder="ค้นหาชื่อ/ทีม" aria-label="ค้นหา" value="${esc(PS.q)}">${isMgr()?'<button type="button" class="sec" id="pExp">Export Excel</button>':''}</div></div>
+  h+=`<div class="tgt-panel"><div class="tgt-tool"><h2>รายบุคคล</h2><div class="tgt-tool"><input id="pq" type="search" placeholder="ค้นหาชื่อ/ทีม" aria-label="ค้นหา" value="${esc(PS.q)}">${me.canExport?'<button type="button" class="sec" id="pExp">Export Excel</button>':''}</div></div>
    <div class="tgt-scroll"><table><thead id="pth"></thead><tbody id="ptb"></tbody></table></div>
    <p class="tgt-note">Achievement % = ยอดจริง ÷ เป้ารายบุคคล · % ต่อเป้าทีม = ยอดจริงรายบุคคล ÷ เป้าทีม · % ของยอดทีม = ยอดจริงรายบุคคล ÷ ยอดจริงรวมทีม (คนละฐานคำนวณ) · ไม่มีเป้ารายบุคคล = No Target, ยังไม่บันทึกยอด = No Data (ไม่นับเป็น Critical)</p></div>`;
   $('#bres').outerHTML=`<div id="bres">${h}</div>`; draw();
   $('#pth').onclick=e=>{const t=e.target.closest('[data-s]'); if(!t) return; if(PS.col===t.dataset.s) PS.dir*=-1; else {PS.col=t.dataset.s;PS.dir=1} draw()};
   $('#pq').oninput=e=>{PS.q=e.target.value; draw()};
   const pc=v=>v==null?'':+(v/100).toFixed(6);   // หน้าจอใช้หน่วย % (80.56) Excel ใช้สัดส่วน (0.8056)
-  if($('#pExp')) $('#pExp').onclick=()=>SFXlsxOut.download(`performance-${d.year}-${d.label}-${kind}.xlsx`,[{name:'Performance',
+  if($('#pExp')) $('#pExp').onclick=async()=>await exportOk('performance')&&SFXlsxOut.download(`performance-${d.year}-${d.label}-${kind}.xlsx`,[{name:'Performance',
     cols:[{h:'Rank',t:'plain'},{h:'Sales',t:'text',w:26},{h:'Team',t:'text',w:10},{h:'Individual Target',t:'money',w:18},{h:'Actual '+kn,t:'money',w:20},{h:'Achievement %',t:'pct',w:15},{h:'Team Target Contribution %',t:'pct',w:27},{h:'Sales Contribution %',t:'pct',w:21},{h:'Remaining',t:'money'},{h:'Status',t:'text'},{h:'Last Updated',t:'datetime'}],
     rows:rows.map(r=>[r._rank,r.name,r.team,r.hasTarget?r._t:'',r.hasData?r._a:'',r.hasTarget?pc(r._ach):'',r.hasData?pc(r._tc):'',r.hasData?pc(r._sc):'',r._rem,r.status,r.lastUpdated])}]);
 }
@@ -650,12 +650,12 @@ async function bTarget(){
   b.innerHTML=`<div class="tgt-panel tgt-filters"><div><label for="tY">ปีงบ</label><select id="tY">${BM.years.map(y=>`<option ${y===TG.year?'selected':''}>${y}</option>`).join('')}</select></div>
    <div><label>รูปแบบ</label><div class="tgt-seg" id="tM"><button type="button" data-m="team" class="${TG.mode==='team'?'on':''}">เป้าทีม (Team / Product / NB-RW)</button><button type="button" data-m="ind" class="${TG.mode==='ind'?'on':''}">เป้ารายบุคคล (ไม่บังคับ)</button></div></div>
    ${TG.mode==='ind'&&bWide()?`<div><label for="tT">ทีม</label><select id="tT">${BM.manageTeams.map(t=>`<option ${t===TG.team?'selected':''}>${t}</option>`).join('')}</select></div>`:''}
-   <div class="tgt-actions"><button type="button" class="act" id="tSave">บันทึกทั้งหมด</button>${TG.mode==='team'?'<button type="button" class="sec" id="tCopy">คัดลอกเป้าจากปีก่อน</button>':''}<button type="button" class="sec" id="tExp">Export Excel</button></div></div>
+   <div class="tgt-actions"><button type="button" class="act" id="tSave">บันทึกทั้งหมด</button>${TG.mode==='team'?'<button type="button" class="sec" id="tCopy">คัดลอกเป้าจากปีก่อน</button>':''}${me.canExport?'<button type="button" class="sec" id="tExp">Export Excel</button>':''}</div></div>
    <div id="tBody" class="tgt-panel">กำลังโหลด…</div>`;
   $('#tY').onchange=e=>{if(BDIRTY&&!confirm('มีข้อมูลที่ยังไม่ได้บันทึก ต้องการทิ้งการแก้ไขหรือไม่?')){e.target.value=TG.year;return} BDIRTY=false; TG.year=+e.target.value; bTarget()};
   $('#tM').onclick=e=>{const x=e.target.closest('[data-m]'); if(!x||x.dataset.m===TG.mode) return; if(BDIRTY&&!confirm('มีข้อมูลที่ยังไม่ได้บันทึก ต้องการทิ้งการแก้ไขหรือไม่?')) return; BDIRTY=false; TG.mode=x.dataset.m; bTarget()};
   if($('#tT')) $('#tT').onchange=e=>{if(BDIRTY&&!confirm('มีข้อมูลที่ยังไม่ได้บันทึก ต้องการทิ้งการแก้ไขหรือไม่?')){e.target.value=TG.team;return} BDIRTY=false; TG.team=e.target.value; bTarget()};
-  $('#tSave').onclick=tSave; $('#tExp').onclick=tExport; if($('#tCopy')) $('#tCopy').onclick=tCopy;
+  $('#tSave').onclick=tSave; if($('#tExp')) $('#tExp').onclick=tExport; if($('#tCopy')) $('#tCopy').onclick=tCopy;
   await tLoad();
 }
 async function tLoad(){
@@ -704,7 +704,10 @@ async function tCopy(){
   const r=await api('/api/bgt/targets/copy-prev?year='+TG.year,'POST'); BDIRTY=false;
   if(r.status===200){toast(`คัดลอกแล้ว ${r.data.copied} แถว (ข้าม ${r.data.skipped} แถวที่มีอยู่แล้ว)`); await tLoad()} else toast(r.data?.error||'คัดลอกไม่สำเร็จ','bad');
 }
-function tExport(){
+// ไฟล์ของ Budget สร้างในเบราว์เซอร์ จึงถามฐานข้อมูลก่อนทุกครั้งว่ายังมีสิทธิ์ Export (และบันทึก Audit log)
+async function exportOk(kind){ const r=await api('/api/bgt/export-check','POST',{kind}); if(r.status===200) return true; toast(r.data?.error||'Export ไม่สำเร็จ','bad'); return false }
+async function tExport(){
+  if(!await exportOk('target')) return;
   tFlush(); const team=TG.mode==='team';
   const cols=[...(team?[{h:'Team',t:'text',w:10},{h:'Product',t:'text',w:12},{h:'Type',t:'text',w:8}]:[{h:'Sales',t:'text',w:26},{h:'Team',t:'text',w:10}]),...MTH.map((_,i)=>({h:'M'+(i+1),t:'money',w:15})),{h:'Total',t:'money',w:17}];
   SFXlsxOut.download(`target-${TG.mode}-${TG.year}.xlsx`,[['prem','Premium'],['comm','Commission']].map(([k,n])=>({name:`${n} Target ${TG.year}`,cols,
@@ -718,11 +721,11 @@ async function bEntry(){
   b.innerHTML=`<div class="tgt-panel tgt-filters"><div><label for="eY">ปี</label><select id="eY">${BM.years.map(y=>`<option ${y===EF.year?'selected':''}>${y}</option>`).join('')}</select></div>
    <div><label for="eM">เดือน</label><select id="eM">${MTH.map((m,i)=>`<option value="${i+1}" ${i+1===EF.month?'selected':''}>${m}</option>`).join('')}</select></div>
    ${bWide()?`<div><label for="eT">ทีม</label><select id="eT">${BM.manageTeams.map(t=>`<option ${t===EF.team?'selected':''}>${t}</option>`).join('')}</select></div>`:`<div><label>ทีม</label><b class="tgt-fix">${esc(EF.team)}</b></div>`}
-   <div class="tgt-actions"><button type="button" class="act" id="eSave">บันทึกทั้งหมด</button><button type="button" class="sec" id="eExp">Export Excel</button>${BM.canClearSample&&BM.sampleCount>0?'<button type="button" class="sec" id="eClr">ล้างข้อมูลตัวอย่าง</button>':''}</div></div>
+   <div class="tgt-actions"><button type="button" class="act" id="eSave">บันทึกทั้งหมด</button>${me.canExport?'<button type="button" class="sec" id="eExp">Export Excel</button>':''}${BM.canClearSample&&BM.sampleCount>0?'<button type="button" class="sec" id="eClr">ล้างข้อมูลตัวอย่าง</button>':''}</div></div>
    <div id="eBody" class="tgt-panel">กำลังโหลด…</div>`;
   const chg=(id,k,num)=>{$(id).onchange=e=>{if(BDIRTY&&!confirm('มีข้อมูลที่ยังไม่ได้บันทึก ต้องการทิ้งการแก้ไขหรือไม่?')){e.target.value=EF[k];return} BDIRTY=false; EF[k]=num?+e.target.value:e.target.value; bEntry()}};
   chg('#eY','year',1); chg('#eM','month',1); if($('#eT')) chg('#eT','team');
-  $('#eSave').onclick=eSave; $('#eExp').onclick=eExport; if($('#eClr')) $('#eClr').onclick=eClear;
+  $('#eSave').onclick=eSave; if($('#eExp')) $('#eExp').onclick=eExport; if($('#eClr')) $('#eClr').onclick=eClear;
   const r=await api(`/api/bgt/actuals?year=${EF.year}&month=${EF.month}&team=${encodeURIComponent(EF.team)}`);
   if(r.status!==200){$('#eBody').innerHTML=`<div class="err">${esc(r.data?.error||'โหลดไม่สำเร็จ')}</div>`;return}
   EF.rows=r.data.rows; EF.product=r.data.product; eDraw();
@@ -752,7 +755,8 @@ async function eSave(){
   $('#eSave').disabled=true; const r=await api('/api/bgt/actuals','PUT',{team:EF.team,year:EF.year,month:EF.month,rows}); $('#eSave').disabled=false;
   if(r.status===200){BDIRTY=false; toast(`บันทึกแล้ว (${r.data.saved} รายการที่มีการเปลี่ยนแปลง)`); const m=await api('/api/bgt/meta'); if(m.status===200) BM=m.data; bEntry()} else toast(`บันทึกไม่สำเร็จ (${r.status}): ${r.data?.error||''}`+(r.status===409?' — กดแท็บนี้ใหม่เพื่อโหลดข้อมูลล่าสุด':''),'bad');
 }
-function eExport(){
+async function eExport(){
+  if(!await exportOk('actual')) return;
   const rows=[];
   $('#eBody table').querySelectorAll('tbody tr[data-row]').forEach(tr=>{const r=EF.rows[+tr.dataset.idx]; const g=c=>{const x=tr.querySelector(`.tgt-in[data-m="${c}"]`).value,v=pn(x); return Number.isNaN(v)?x:v}; const a=g(0),b=g(1),c=g(3),d=g(4),sum=(x,y)=>(Number(x)||0)+(Number(y)||0);
     rows.push([r.name,a,b,sum(a,b),c,d,sum(c,d),tr.querySelector('.rm').value,r.updatedBy,r.updatedAt])});
@@ -768,11 +772,11 @@ async function eClear(){
 function admToast(t,k){let m=document.getElementById('admToast');if(!m){m=document.createElement('div');m.id='admToast';m.setAttribute('role','status');m.style.cssText='position:fixed;right:16px;bottom:16px;max-width:380px;padding:10px 14px;border-radius:10px;color:#fff;z-index:30;font-size:14px';document.body.appendChild(m)}m.style.background=k==='bad'?'#a93226':'#117044';m.textContent=t;m.style.display='block';clearTimeout(m._t);m._t=setTimeout(()=>{m.style.display='none'},4500)}
 let adminTab='users';
 async function renderAdmin(){
-  const T=[['users','ผู้ใช้และสิทธิ์'],['teams','ทีมและลูกทีม'],...(me.role==='Admin'?[['master','ข้อมูลตัวเลือก']]:[]),['labels','ชื่อหัวข้อและลำดับ'],['import','นำเข้าข้อมูล'],...(me.role==='Admin'?[['trash','ดีลที่ถูกลบ']]:[]),['audit','Audit log']];
+  const T=[['users','ผู้ใช้และสิทธิ์'],...(me.role==='Admin'?[['exports','สิทธิ์ Export']]:[]),['teams','ทีมและลูกทีม'],...(me.role==='Admin'?[['master','ข้อมูลตัวเลือก']]:[]),['labels','ชื่อหัวข้อและลำดับ'],['import','นำเข้าข้อมูล'],...(me.role==='Admin'?[['trash','ดีลที่ถูกลบ']]:[]),['audit','Audit log']];
   if(!T.some(x=>x[0]===adminTab)) adminTab='users';
   $('#page').innerHTML=`<div class="tabs">${T.map(([k,l])=>`<button data-t="${k}" class="${adminTab===k?'on':''}">${l}</button>`).join('')}</div><div id="adm"></div>`;
   $('#page').onclick=e=>{if(e.target.dataset.t){adminTab=e.target.dataset.t;renderAdmin()}};
-  adminTab==='users'?adminUsers():adminTab==='teams'?adminTeams():adminTab==='master'?adminMaster():adminTab==='labels'?adminLabels():adminTab==='import'?adminImport():adminTab==='trash'?adminTrash():adminAudit();
+  adminTab==='users'?adminUsers():adminTab==='teams'?adminTeams():adminTab==='exports'?adminExports():adminTab==='master'?adminMaster():adminTab==='labels'?adminLabels():adminTab==='import'?adminImport():adminTab==='trash'?adminTrash():adminAudit();
 }
 // ---------- ชื่อหัวข้อและลำดับเมนู/แท็บ ----------
 async function adminLabels(){
@@ -797,6 +801,17 @@ async function adminLabels(){
       if(rr.status===200){ UI=rr.data; renderNav(); if(current==='admin') $('#title').textContent='จัดการสิทธิ์ผู้ใช้'; admToast('บันทึกแล้ว'); adminLabels() } else say(rr.data?.error||'บันทึกไม่สำเร็จ',true);
     }
   };
+}
+// ---------- สิทธิ์ Export (ระยะที่ 10, เฉพาะ Admin): ติ๊กแล้วบันทึกทันที ----------
+async function adminExports(){
+  const r=await api('/api/admin/exports'); if(r.status!==200){$('#adm').innerHTML=`<div class="box err">${esc(r.data?.error||'เปิดไม่ได้')}</div>`;return}
+  const us=r.data.users, cnt=()=>us.filter(u=>u.canExport&&u.active).length;
+  $('#adm').innerHTML=`<div class="box"><b>สิทธิ์ Export ข้อมูล</b><p class="hint" style="margin:6px 0 0">ติ๊กเพื่อให้คนนั้น Export ไฟล์ Excel จาก Prospect และ Budget ได้ · <b>บันทึกทันทีที่ติ๊ก</b> · แต่ละคน Export ได้เฉพาะข้อมูลที่ตัวเองมองเห็นอยู่แล้ว · คนที่ไม่ติ๊กจะไม่เห็นปุ่ม Export · ทุกครั้งที่ Export บันทึกใน Audit log</p></div>
+  <div class="box"><h3>Export ได้ <span id="xCnt">${cnt()}</span> คน</h3><div class="tbl"><table><tr><th>Export ได้</th><th>ผู้ใช้</th><th>ตำแหน่ง</th><th>ทีม</th><th>Export ล่าสุด</th></tr>${us.map((u,i)=>`<tr style="${u.active?'':'opacity:.6'}"><td><input type="checkbox" data-x="${i}" aria-label="ให้ ${esc(u.name)} Export ได้" ${u.canExport?'checked':''} ${u.always?'disabled':''}>${u.always?' <span class="hint">ได้เสมอ</span>':''}</td><td><b>${esc(u.name)}</b><div class="hint">${esc(u.id)}${u.active?'':' · ปิดใช้งาน'}</div></td><td>${esc(posName(u))}</td><td>${esc(u.team||'-')}</td><td>${esc(u.last||'-')}</td></tr>`).join('')}</table></div></div>`;
+  $('#adm').onclick=null;
+  $('#adm').onchange=async e=>{ const c=e.target; if(c.dataset.x===undefined) return; const u=us[+c.dataset.x], allow=c.checked; c.disabled=true;
+    const rr=await api('/api/admin/exports','PUT',{id:u.id,allow}); c.disabled=false;
+    if(rr.status===200){u.canExport=allow; $('#xCnt').textContent=cnt(); admToast((allow?'ให้สิทธิ์ Export แก่ ':'ถอนสิทธิ์ Export ของ ')+u.name+' แล้ว')} else {c.checked=!allow; admToast(rr.data?.error||'บันทึกไม่สำเร็จ','bad')} };
 }
 // ---------- ข้อมูลตัวเลือก (ระยะที่ 9, เฉพาะ Admin): Division / Product / Type / ตำแหน่ง / บริษัทประกัน ----------
 const MASTER=[

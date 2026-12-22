@@ -37,6 +37,7 @@
 7. ~~**บทบาท Admin / Senior Manager + ลบแบบกู้คืนได้ + Audit ก่อน/หลัง**~~ **ทำแล้ว** (แก้ใน `sql/01..09`, `web/app.js`, `test/phase7_test.sql`) ตามคำขอของผู้ใช้ (ไม่มีในระบบเดิม) (ชื่อบทบาทถูกแทนที่ในระยะที่ 8)
 8. ~~**ตำแหน่งใหม่ + Type + สิทธิ์ดูรายทีม + Remark ย้อนหลัง + ลบผู้ใช้**~~ **ทำแล้ว** (`sql/10_delete_user.sql` และแก้ใน `sql/01..09`, `web/app.js`, `test/phase8_test.sql`) ตามคำขอของผู้ใช้ ดู README หัวข้อ "ตำแหน่งและสิทธิ์"
 9. ~~**ข้อมูลตัวเลือกที่ Admin จัดการเอง**~~ **ทำแล้ว** (`sql/11_master.sql`, `sql/92_seed_master.sql` และแก้ใน `sql/01..09`, `web/app.js`, `test/phase9_test.sql`) ดู README หัวข้อ "ข้อมูลตัวเลือก"
+10. ~~**สิทธิ์ Export รายคน**~~ **ทำแล้ว** (`sql/12_export.sql`, `profiles.can_export`, `test/phase10_test.sql`) ดู README หัวข้อ "สิทธิ์ Export" · ปุ่ม Export ใหม่ทุกปุ่มต้องตรวจ `_can_export(u)` ในฐานข้อมูล ไม่ใช่แค่ซ่อนปุ่ม
 
 ทุกระยะทำครบแล้ว ขั้นถัดไปคือติดตั้งกับ Supabase จริงและทดสอบตามเช็กลิสต์ข้อ 6 ใน README
 

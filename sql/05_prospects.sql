@@ -450,7 +450,7 @@ begin
     'sales', coalesce((select jsonb_agg(jsonb_build_object('name', x.name, 'team', x.team) order by x.name)
                        from public.profiles x where public._team_role(x.role) and x.team is not null and not x.pending and x.active
                          and ((public._teamless(u.role) and x.team = any (public._scope_teams(u))) or (u.role = 'M' and x.team = u.team) or x.id = u.id)), '[]'::jsonb),
-    'canExport', not public._is_sales(u.role), 'canRestore', u.role = 'Admin');
+    'canExport', public._can_export(u), 'canRestore', u.role = 'Admin');
 end $$;
 
 create or replace function public.api_prospects(q jsonb default '{}'::jsonb) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
@@ -722,7 +722,7 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
--- ---------- Export CSV (ทุกตำแหน่งยกเว้น AM / Sale Rep.) ----------
+-- ---------- Export CSV (เฉพาะคนที่ Admin ให้สิทธิ์ ระยะที่ 10 -- ได้เฉพาะดีลที่คนนั้นมองเห็น) ----------
 create or replace function public._csv_cell(v text) returns text language sql immutable as $$
   select '"' || replace(case when coalesce(v, '') <> '' and left(v, 1) = any (array['=', '+', '-', '@', E'\t', E'\r']) then '''' || v else coalesce(v, '') end, '"', '""') || '"'
 $$;
@@ -731,9 +731,9 @@ declare u public.profiles; body text; n int;
 begin
   u := public._me();
   if not public._module_ok(u, 'prospect') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
-  if public._is_sales(u.role) then
+  if not public._can_export(u) then
     perform public._log(u.username, 'EXPORT', 'prospect', 'DENIED');
-    return public._deny(403, 'AM / Sale Rep. ไม่มีสิทธิ์ Export');
+    return public._deny(403, 'ไม่มีสิทธิ์ Export ข้อมูล — ให้ Admin เปิดสิทธิ์ที่ จัดการสิทธิ์ > สิทธิ์ Export');
   end if;
   select count(*), coalesce(string_agg(
       (select string_agg(public._csv_cell(c), ',' order by o) from unnest(array[

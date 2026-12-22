@@ -101,6 +101,8 @@ alter table public.teams drop constraint if exists teams_division_check;
 alter table public.teams drop constraint if exists teams_product_check;
 -- ชื่อตำแหน่งที่ Admin ตั้งเพิ่ม (ว่าง = ใช้ชื่อเดียวกับ role) -- สิทธิ์ทั้งหมดยังตรวจจาก role เท่านั้น
 alter table public.profiles add column if not exists pos_name text;
+-- ระยะที่ 10: สิทธิ์ Export ข้อมูล ให้เป็นรายคนโดย Admin (เริ่มต้น = ไม่ได้ / Admin ได้เสมอ)
+alter table public.profiles add column if not exists can_export boolean not null default false;
 
 -- ระยะที่ 7: audit แสดงข้อมูลก่อน/หลังแก้ไข
 alter table public.audit_log add column if not exists before jsonb;
@@ -159,6 +161,11 @@ end $$;
 
 create or replace function public._has(u public.profiles, m text) returns boolean language sql immutable as $$
   select m = any(u.modules)
+$$;
+
+-- Export ข้อมูลได้ไหม (ระยะที่ 10): Admin ได้เสมอ คนอื่นต้องให้ Admin ติ๊กให้
+create or replace function public._can_export(u public.profiles) returns boolean language sql immutable as $$
+  select u.role = 'Admin' or u.can_export
 $$;
 
 -- ---------- รายการตัวเลือก (ระยะที่ 9) ----------
@@ -295,7 +302,7 @@ create trigger on_auth_user_deleted after delete on auth.users for each row exec
 
 create or replace function public._me_view(u public.profiles) returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
   select jsonb_build_object('id', u.username, 'name', u.name, 'role', u.role, 'position', coalesce(u.pos_name, u.role), 'team', u.team, 'type', u.sales_type, 'modules', to_jsonb(u.modules),
-    'scopeTeams', to_jsonb(public._scope_teams(u)), 'seesAll', public._sees_all(u),
+    'scopeTeams', to_jsonb(public._scope_teams(u)), 'seesAll', public._sees_all(u), 'canExport', public._can_export(u),
     'mustChange', u.must_change,
     'pending', case when 'admin' = any(u.modules) then (select count(*) from public.profiles where pending) else 0 end)
 $$;
@@ -1197,7 +1204,7 @@ begin
     'sales', coalesce((select jsonb_agg(jsonb_build_object('name', x.name, 'team', x.team) order by x.name)
                        from public.profiles x where public._team_role(x.role) and x.team is not null and not x.pending and x.active
                          and ((public._teamless(u.role) and x.team = any (public._scope_teams(u))) or (u.role = 'M' and x.team = u.team) or x.id = u.id)), '[]'::jsonb),
-    'canExport', not public._is_sales(u.role), 'canRestore', u.role = 'Admin');
+    'canExport', public._can_export(u), 'canRestore', u.role = 'Admin');
 end $$;
 
 create or replace function public.api_prospects(q jsonb default '{}'::jsonb) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
@@ -1469,7 +1476,7 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
--- ---------- Export CSV (ทุกตำแหน่งยกเว้น AM / Sale Rep.) ----------
+-- ---------- Export CSV (เฉพาะคนที่ Admin ให้สิทธิ์ ระยะที่ 10 -- ได้เฉพาะดีลที่คนนั้นมองเห็น) ----------
 create or replace function public._csv_cell(v text) returns text language sql immutable as $$
   select '"' || replace(case when coalesce(v, '') <> '' and left(v, 1) = any (array['=', '+', '-', '@', E'\t', E'\r']) then '''' || v else coalesce(v, '') end, '"', '""') || '"'
 $$;
@@ -1478,9 +1485,9 @@ declare u public.profiles; body text; n int;
 begin
   u := public._me();
   if not public._module_ok(u, 'prospect') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
-  if public._is_sales(u.role) then
+  if not public._can_export(u) then
     perform public._log(u.username, 'EXPORT', 'prospect', 'DENIED');
-    return public._deny(403, 'AM / Sale Rep. ไม่มีสิทธิ์ Export');
+    return public._deny(403, 'ไม่มีสิทธิ์ Export ข้อมูล — ให้ Admin เปิดสิทธิ์ที่ จัดการสิทธิ์ > สิทธิ์ Export');
   end if;
   select count(*), coalesce(string_agg(
       (select string_agg(public._csv_cell(c), ',' order by o) from unnest(array[
@@ -3752,7 +3759,7 @@ begin
   d := jsonb_build_object(
     'teams', public._bk_rows('teams', 'x.ord, x.name'),
     'profiles', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'username', p.username, 'name', p.name, 'role', p.role, 'position', p.pos_name, 'team', p.team, 'type', p.sales_type, 'deletedAt', p.deleted_at,
-        'modules', to_jsonb(p.modules), 'active', p.active, 'pending', p.pending, 'mustChange', p.must_change, 'placeholder', p.placeholder, 'createdAt', p.created_at)
+        'modules', to_jsonb(p.modules), 'canExport', p.can_export, 'active', p.active, 'pending', p.pending, 'mustChange', p.must_change, 'placeholder', p.placeholder, 'createdAt', p.created_at)
         order by p.username), '[]'::jsonb) from public.profiles p),
     'team_access', public._bk_rows('team_access', 'x.user_id, x.team_id'),
     'ui_config', public._bk_rows('ui_config', 'x.key'),
@@ -3973,6 +3980,58 @@ begin
   else delete from public.master_items m where m.kind = k and m.name = x.name; end if;
   perform public._log(u.username, 'MASTER_DELETE', k || ':' || x.name, 'OK', case when x.base is not null then 'สิทธิ์ ' || x.base else '' end);
   return jsonb_build_object('ok', true, 'items', public._m_view(k));
+end $$;
+
+
+-- ===== 12_export.sql =====
+-- Sales Force on Supabase -- 12: สิทธิ์ Export ข้อมูลรายคน (ระยะที่ 10) -- Admin ติ๊กเองที่หน้า จัดการสิทธิ์ > สิทธิ์ Export
+-- Export ของ Prospect ตรวจใน api_prospects_export / Export ของ Budget สร้างไฟล์ในเบราว์เซอร์ จึงต้องผ่าน api_export_check ก่อนทุกครั้ง
+
+create or replace function public.api_admin_exports() returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare u public.profiles;
+begin
+  u := public._me();
+  if u.role <> 'Admin' or not public._has(u, 'admin') then return public._deny(403, 'จัดการสิทธิ์ Export ได้เฉพาะ Admin'); end if;
+  return jsonb_build_object('users', coalesce((select jsonb_agg(jsonb_build_object('id', p.username, 'name', p.name, 'role', p.role, 'position', coalesce(p.pos_name, p.role),
+      'team', p.team, 'active', p.active, 'canExport', public._can_export(p), 'always', p.role = 'Admin',
+      'last', (select public._fmt_ts(a.at) from public.audit_log a where a.usr = p.username and a.action = 'EXPORT' and a.result = 'OK' order by a.id desc limit 1))
+    order by p.role = 'Admin' desc, p.active desc, p.username) from public.profiles p where not p.pending and p.deleted_at is null), '[]'::jsonb));
+end $$;
+
+-- b: {id, allow}
+create or replace function public.api_admin_export_set(b jsonb) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare u public.profiles; t public.profiles; al boolean;
+begin
+  u := public._me();
+  if u.role <> 'Admin' or not public._has(u, 'admin') then
+    perform public._log(u.username, 'EXPORT_ACCESS', coalesce(b->>'id', ''), 'DENIED(admin-only)');
+    return public._deny(403, 'จัดการสิทธิ์ Export ได้เฉพาะ Admin');
+  end if;
+  if jsonb_typeof(b->'allow') is distinct from 'boolean' then perform public._fail('PT400', 'ข้อมูลไม่ถูกต้อง'); end if;
+  al := (b->>'allow')::boolean;
+  select * into t from public.profiles where username = b->>'id' and deleted_at is null and not pending for update;
+  if not found then perform public._fail('PT404', 'ไม่พบผู้ใช้'); end if;
+  if t.role = 'Admin' then perform public._fail('PT400', 'Admin Export ได้เสมอ'); end if;
+  if t.can_export <> al then
+    update public.profiles set can_export = al where id = t.id;
+    perform public._log(u.username, 'EXPORT_ACCESS', t.username, 'OK', case when al then 'ให้สิทธิ์ Export' else 'ถอนสิทธิ์ Export' end);
+  end if;
+  return jsonb_build_object('id', t.username, 'canExport', al);
+end $$;
+
+-- เรียกก่อนสร้างไฟล์ Export ของ Budget ทุกครั้ง: ตรวจสิทธิ์ล่าสุดและบันทึก audit b: {kind: performance | target | actual}
+create or replace function public.api_export_check(b jsonb) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare u public.profiles; k text := b->>'kind';
+begin
+  u := public._me();
+  if not public._module_ok(u, 'budget') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
+  if k is null or k <> all (array['performance', 'target', 'actual']) then perform public._fail('PT400', 'ประเภทไฟล์ไม่ถูกต้อง'); end if;
+  if not public._can_export(u) then
+    perform public._log(u.username, 'EXPORT', 'budget-' || k, 'DENIED');
+    return public._deny(403, 'ไม่มีสิทธิ์ Export ข้อมูล — ให้ Admin เปิดสิทธิ์ที่ จัดการสิทธิ์ > สิทธิ์ Export');
+  end if;
+  perform public._log(u.username, 'EXPORT', 'budget-' || k, 'OK');
+  return jsonb_build_object('ok', true);
 end $$;
 
 
