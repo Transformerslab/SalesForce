@@ -8,8 +8,8 @@ create extension if not exists pgcrypto with schema extensions;
 create table if not exists public.teams (
   id        text primary key,
   name      text not null unique,
-  division  text not null default 'TS' check (division in ('TS','AC')),
-  product   text not null default 'Group EB' check (product in ('Group EB','IL')),
+  division  text not null default 'TS',         -- ค่าที่เลือกได้อยู่ใน master_items (ระยะที่ 9)
+  product   text not null default 'Group EB',
   active    boolean not null default true,
   ord       int not null default 0
 );
@@ -54,7 +54,7 @@ alter table public.profiles add column if not exists deleted_at timestamptz;   -
 alter table public.profiles alter column role set default 'Sale Rep.';
 alter table public.profiles drop constraint if exists profiles_id_fkey;
 alter table public.profiles drop constraint if exists profiles_sales_type_check;
-alter table public.profiles add constraint profiles_sales_type_check check (sales_type in ('AE', 'Sale'));
+-- ค่า Type ที่เลือกได้อยู่ใน master_items (ระยะที่ 9)
 -- ชื่อที่แสดงห้ามซ้ำเฉพาะบัญชีที่ยังอยู่
 drop index if exists public.profiles_name_ci_uq;
 create unique index if not exists profiles_name_live_uq on public.profiles (lower(name)) where deleted_at is null;
@@ -82,6 +82,25 @@ update public.profiles set role = case role when 'CEO' then 'VP' when 'Senior Ma
   where role in ('CEO', 'Senior Manager', 'Manager', 'Member');
 alter table public.profiles add constraint profiles_role_check check (role in ('Admin', 'VP', 'AVP', 'M', 'AM', 'Sale Rep.'));
 
+-- ระยะที่ 9: รายการตัวเลือกที่ Admin เพิ่ม/ปิด/เรียงลำดับเองได้ (หน้า จัดการสิทธิ์ > ข้อมูลตัวเลือก)
+-- kind: division = Division ของทีม / bgt_product = Product ของทีมและ Budget / p_product = Products ของ Prospect / type = Type ของผู้ใช้ / position = ตำแหน่ง
+-- (บริษัทประกันอยู่ในตาราง insurers)
+-- ตำแหน่ง: base = ระดับสิทธิ์ที่ใช้ตรวจจริง (VP / AVP / M / AM / Sale Rep.) -- แถวที่ name = base คือตำแหน่งหลักของระบบ ปิดหรือลบไม่ได้
+create table if not exists public.master_items (
+  kind    text not null check (kind in ('division', 'bgt_product', 'p_product', 'type', 'position')),
+  name    text not null,
+  base    text,
+  active  boolean not null default true,
+  ord     int not null default 0,
+  primary key (kind, name),
+  constraint master_items_base check ((kind = 'position') = (base is not null) and (base is null or base in ('VP', 'AVP', 'M', 'AM', 'Sale Rep.')))
+);
+create unique index if not exists master_items_norm on public.master_items (kind, upper(regexp_replace(name, '\s', '', 'g')));
+alter table public.teams drop constraint if exists teams_division_check;
+alter table public.teams drop constraint if exists teams_product_check;
+-- ชื่อตำแหน่งที่ Admin ตั้งเพิ่ม (ว่าง = ใช้ชื่อเดียวกับ role) -- สิทธิ์ทั้งหมดยังตรวจจาก role เท่านั้น
+alter table public.profiles add column if not exists pos_name text;
+
 -- ระยะที่ 7: audit แสดงข้อมูลก่อน/หลังแก้ไข
 alter table public.audit_log add column if not exists before jsonb;
 alter table public.audit_log add column if not exists after jsonb;
@@ -91,6 +110,7 @@ alter table public.profiles  enable row level security;
 alter table public.ui_config enable row level security;
 alter table public.audit_log enable row level security;
 alter table public.team_access enable row level security;
+alter table public.master_items enable row level security;
 -- ไม่สร้าง policy ใดๆ = ผู้ใช้ที่เข้าผ่าน API (anon/authenticated) อ่าน/เขียนตารางตรงๆ ไม่ได้เลย
-revoke all on public.teams, public.profiles, public.ui_config, public.audit_log, public.team_access from anon, authenticated;
+revoke all on public.teams, public.profiles, public.ui_config, public.audit_log, public.team_access, public.master_items from anon, authenticated;
 revoke all on sequence public.audit_log_id_seq from anon, authenticated;

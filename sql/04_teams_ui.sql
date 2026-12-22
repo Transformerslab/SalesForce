@@ -26,7 +26,7 @@ begin
   u := public._me();
   if not public._module_ok(u, 'admin') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
   return jsonb_build_object(
-    'divisions', jsonb_build_array('TS', 'AC'), 'products', jsonb_build_array('Group EB', 'IL'),
+    'divisions', to_jsonb(public._m_names('division', true)), 'products', to_jsonb(public._m_names('bgt_product', true)),
     'month', to_char(now() at time zone 'Asia/Bangkok', 'YYYY-MM'),
     'teams', coalesce((select jsonb_agg(jsonb_build_object(
         'id', t.id, 'name', t.name, 'division', t.division, 'product', t.product, 'active', t.active, 'order', t.ord,
@@ -46,8 +46,8 @@ begin
   if not public._module_ok(u, 'admin') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
   err := public._valid_team_name(b->>'name');
   if err is not null then perform public._fail('PT400', err); end if;
-  v_name := btrim(b->>'name'); v_div := coalesce(b->>'division', 'TS'); v_prod := coalesce(b->>'product', 'Group EB');
-  if v_div <> all (array['TS','AC']) or v_prod <> all (array['Group EB','IL']) then perform public._fail('PT400', 'Division/Product ไม่ถูกต้อง'); end if;
+  v_name := btrim(b->>'name'); v_div := coalesce(b->>'division', (public._m_names('division', true))[1]); v_prod := coalesce(b->>'product', (public._m_names('bgt_product', true))[1]);
+  if not public._m_ok('division', v_div) or not public._m_ok('bgt_product', v_prod) then perform public._fail('PT400', 'Division/Product ไม่ถูกต้อง'); end if;
   select name into dup from public.teams where upper(regexp_replace(name, '\s', '', 'g')) = upper(regexp_replace(v_name, '\s', '', 'g'));
   if dup is not null then
     perform public._log(u.username, 'TEAM_CREATE', v_name, 'DENIED(duplicate)');
@@ -79,7 +79,7 @@ begin
   end if;
   v_div := coalesce(b->>'division', t.division); v_prod := coalesce(b->>'product', t.product);
   v_active := coalesce((b->>'active')::boolean, t.active);
-  if v_div <> all (array['TS','AC']) or v_prod <> all (array['Group EB','IL']) then perform public._fail('PT400', 'Division/Product ไม่ถูกต้อง'); end if;
+  if not public._m_ok('division', v_div, t.division) or not public._m_ok('bgt_product', v_prod, t.product) then perform public._fail('PT400', 'Division/Product ไม่ถูกต้อง'); end if;
   if t.active and not v_active then
     select count(*) into mem from public.profiles where team = t.name and not pending and active;
     od := public._team_open_deals(t.name);

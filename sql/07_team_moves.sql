@@ -185,15 +185,15 @@ begin
   u := public._me();
   if not public._module_ok(u, 'admin') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
   return jsonb_build_object(
-    'divisions', jsonb_build_array('TS', 'AC'), 'products', jsonb_build_array('Group EB', 'IL'),
+    'divisions', to_jsonb(public._m_names('division', true)), 'products', to_jsonb(public._m_names('bgt_product', true)),
     'month', public._cur_ym(),
     'teams', coalesce((select jsonb_agg(jsonb_build_object(
         'id', t.id, 'name', t.name, 'division', t.division, 'product', t.product, 'active', t.active, 'order', t.ord,
         'manager', (select jsonb_build_object('id', m.username, 'name', m.name, 'type', m.sales_type) from public.profiles m
                     where m.role = 'M' and m.team = t.name and not m.pending and m.active order by m.created_at, m.username limit 1),
-        'leaders', coalesce((select jsonb_agg(jsonb_build_object('id', s.username, 'name', s.name, 'role', s.role) order by s.role desc, s.name)
+        'leaders', coalesce((select jsonb_agg(jsonb_build_object('id', s.username, 'name', s.name, 'role', s.role, 'position', coalesce(s.pos_name, s.role)) order by s.role desc, s.name)
                              from public.team_access a join public.profiles s on s.id = a.user_id where a.team_id = t.id and s.role in ('VP', 'AVP') and s.active), '[]'::jsonb),
-        'members', coalesce((select jsonb_agg(jsonb_build_object('id', m.username, 'name', m.name, 'role', m.role, 'type', m.sales_type, 'active', m.active, 'placeholder', m.placeholder, 'openDeals', public._open_deals(m.username)) order by m.username)
+        'members', coalesce((select jsonb_agg(jsonb_build_object('id', m.username, 'name', m.name, 'role', m.role, 'position', coalesce(m.pos_name, m.role), 'type', m.sales_type, 'active', m.active, 'placeholder', m.placeholder, 'openDeals', public._open_deals(m.username)) order by m.username)
                               from public.profiles m where public._is_sales(m.role) and m.team = t.name and not m.pending), '[]'::jsonb),
         'refs', public._team_refs(t.name), 'canDelete', public._team_ref_total(t.name) = 0) order by t.ord, t.name) from public.teams t), '[]'::jsonb),
     'moves', coalesce((select jsonb_agg(public._move_view(x) order by x.id desc) from (select * from public.team_moves order by id desc limit 100) x), '[]'::jsonb),
@@ -347,10 +347,10 @@ begin
   -- ปรับประวัติก่อน (ด้วยเดือนที่มีผล) แล้วจึงแก้ profiles: trigger ประวัติจะไม่ทำอะไรเพิ่มเพราะประวัติตรงแล้ว
   if has_old then
     perform public._reconcile(om.id, 'AM', om.team, om.pending, v_eff);
-    update public.profiles set role = 'AM' where id = om.id;
+    update public.profiles set role = 'AM', pos_name = null where id = om.id;
   end if;
   perform public._reconcile(nm.id, 'M', t.name, false, v_eff);
-  update public.profiles set role = 'M', team = t.name,
+  update public.profiles set role = 'M', pos_name = null, team = t.name,
     modules = case when 'budget' = any(modules) then modules else array_append(modules, 'budget') end
     where id = nm.id;
   perform public._log(u.username, 'TEAM_MANAGER', t.name, 'OK',

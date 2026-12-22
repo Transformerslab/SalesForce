@@ -22,11 +22,12 @@ begin
   -- อ่านทุกตารางใน snapshot เดียวกัน (ฟังก์ชันทำงานในธุรกรรมเดียว) จึงได้ข้อมูลที่สอดคล้องกัน
   d := jsonb_build_object(
     'teams', public._bk_rows('teams', 'x.ord, x.name'),
-    'profiles', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'username', p.username, 'name', p.name, 'role', p.role, 'team', p.team, 'type', p.sales_type, 'deletedAt', p.deleted_at,
+    'profiles', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'username', p.username, 'name', p.name, 'role', p.role, 'position', p.pos_name, 'team', p.team, 'type', p.sales_type, 'deletedAt', p.deleted_at,
         'modules', to_jsonb(p.modules), 'active', p.active, 'pending', p.pending, 'mustChange', p.must_change, 'placeholder', p.placeholder, 'createdAt', p.created_at)
         order by p.username), '[]'::jsonb) from public.profiles p),
     'team_access', public._bk_rows('team_access', 'x.user_id, x.team_id'),
     'ui_config', public._bk_rows('ui_config', 'x.key'),
+    'master_items', public._bk_rows('master_items', 'x.kind, x.ord, x.name'),
     'insurers', public._bk_rows('insurers', 'x.ord, x.name'),
     'prospects', (select coalesce(jsonb_agg(to_jsonb(p) - 'co_norm' - 'en_norm' - 'tax_digits' order by p.seq), '[]'::jsonb) from public.prospects p),
     'prospect_history', public._bk_rows('prospect_history', 'x.id'),

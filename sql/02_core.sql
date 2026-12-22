@@ -41,6 +41,16 @@ create or replace function public._has(u public.profiles, m text) returns boolea
   select m = any(u.modules)
 $$;
 
+-- ---------- รายการตัวเลือก (ระยะที่ 9) ----------
+-- ชื่อทั้งหมดของรายการหนึ่งตามลำดับ (p_active = เฉพาะที่เปิดใช้)
+create or replace function public._m_names(p_kind text, p_active boolean default false) returns text[] language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce(array_agg(name order by ord, name), '{}') from public.master_items where kind = p_kind and (active or not p_active)
+$$;
+-- เลือกค่านี้ได้ไหม: ต้องเปิดใช้อยู่ หรือเป็นค่าเดิมของรายการที่กำลังแก้
+create or replace function public._m_ok(p_kind text, p_name text, p_old text default null) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select p_name is not null and (p_name is not distinct from p_old or exists (select 1 from public.master_items where kind = p_kind and name = p_name and active))
+$$;
+
 -- ---------- ขอบเขตตามตำแหน่ง (ระยะที่ 8) ----------
 -- ตำแหน่งที่ไม่สังกัดทีม
 create or replace function public._teamless(p_role text) returns boolean language sql immutable as $$
@@ -164,7 +174,7 @@ drop trigger if exists on_auth_user_deleted on auth.users;
 create trigger on_auth_user_deleted after delete on auth.users for each row execute function public._on_auth_user_deleted();
 
 create or replace function public._me_view(u public.profiles) returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
-  select jsonb_build_object('id', u.username, 'name', u.name, 'role', u.role, 'team', u.team, 'type', u.sales_type, 'modules', to_jsonb(u.modules),
+  select jsonb_build_object('id', u.username, 'name', u.name, 'role', u.role, 'position', coalesce(u.pos_name, u.role), 'team', u.team, 'type', u.sales_type, 'modules', to_jsonb(u.modules),
     'scopeTeams', to_jsonb(public._scope_teams(u)), 'seesAll', public._sees_all(u),
     'mustChange', u.must_change,
     'pending', case when 'admin' = any(u.modules) then (select count(*) from public.profiles where pending) else 0 end)

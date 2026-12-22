@@ -22,6 +22,11 @@ const isExec=r=>r==='VP'||r==='AVP';                 // ต้องให้ Ad
 const isSales=r=>r==='AM'||r==='Sale Rep.';          // เห็นเฉพาะงานของตัวเอง
 const NO_TEAM='<div class="box empty"><b>ยังไม่ได้รับสิทธิ์ดูทีมใด</b>ให้ Admin ติ๊กทีมที่ดูได้ที่ จัดการสิทธิ์ > ผู้ใช้ แล้วรีเฟรชหน้านี้</div>';
 const has = m => me.modules.includes(m);
+// ระยะที่ 9: ตำแหน่งที่ Admin ตั้งเพิ่มใช้สิทธิ์ (role) ของตำแหน่งหลัก แต่แสดงชื่อของตัวเอง (position)
+const posName=u=>u.position||u.role;
+const roleLabel=u=>posName(u)===u.role?(roleTh[u.role]||u.role):posName(u)+' — สิทธิ์เดียวกับ '+u.role;
+// ตัวเลือกที่เปิดใช้ + ค่าเดิมของรายการนั้น (กรณีถูกปิดใช้ไปแล้ว ค่าเดิมต้องไม่หายตอนบันทึก)
+const withCur=(arr,...cur)=>[...arr,...new Set(cur.flat().filter(x=>x&&!arr.includes(x)))];
 
 // ---------- เมนูหลัก: เฉพาะ Budget และ Prospect ----------
 const NAV=[
@@ -115,7 +120,7 @@ $('#out').onclick=async()=>{await api('/api/logout','POST');location.reload()};
 function enter(u){
   me=u; $('#loginView').classList.add('hide'); $('#shell').classList.remove('hide');
   if(u.mustChange){ $('#nav').innerHTML=''; $('#page').innerHTML=''; pwModal(true); return }
-  $('#meName').textContent=u.name; $('#meRole').textContent=roleTh[u.role]+(u.team?' · '+u.team:'');
+  $('#meName').textContent=u.name; $('#meRole').textContent=roleLabel(u)+(u.team?' · '+u.team:'');
   loadUi().finally(()=>{ const leaf=firstLeaf(); if(leaf) go(leaf.key); else {$('#nav').innerHTML=''; $('#title').textContent='ไม่มีเมนูที่ใช้งานได้'; $('#page').innerHTML='<div class="box soon"><b>ยังไม่ได้รับสิทธิ์</b>ติดต่อผู้ดูแลระบบเพื่อขอสิทธิ์ใช้งาน</div>'} });
 }
 
@@ -208,7 +213,7 @@ function renderProspectList(){
      <div><label>Month</label><select data-f="month">${opt(PM.months.map(m=>({value:m,label:m==='TBA'?'TBA':new Date(2027,+m-1,1).toLocaleString('en',{month:'short'})+' ('+m+')'})).concat([{value:'(blank)',label:'(ไม่ระบุ)'}]),F.month)}</select></div>
      <div><label>% Probability / Stage</label><select data-f="prob">${opt(PM.probabilities.map(p=>({value:p.value,label:stageOption(p)})),F.prob)}</select></div>
      <div><label>Status</label><select data-f="status">${opt(PM.statuses,F.status)}</select></div>
-     <div><label>Products</label><select data-f="products">${opt(PM.products,F.products)}</select></div>
+     <div><label>Products</label><select data-f="products">${opt(PM.productsAll||PM.products,F.products)}</select></div>
      ${salesSel}
      <div><label>ค้นหา (บริษัท/ผู้ติดต่อ/Tax ID/Remark)</label><input data-f="q" value="${esc(F.q)}" placeholder="พิมพ์เพื่อค้นหา"></div>
      <button class="sec" id="clr">ล้างตัวกรอง</button><span style="flex:1"></span>
@@ -331,7 +336,7 @@ function openForm(p,notice){
     <div class="f full"><label>Address (TH) ที่อยู่บริษัท</label><textarea name="addressTh" rows="2" maxlength="500">${esc(d.addressTh||'')}</textarea></div>
     <div class="f full"><label>Address (Eng)</label><textarea name="addressEn" rows="2" maxlength="500">${esc(d.addressEn||'')}</textarea></div>
     <div class="f"><label>Tax ID (เลขประจำตัวผู้เสียภาษี)</label><input name="taxId" maxlength="20" inputmode="numeric" pattern="[0-9\\- ]*" title="ตัวเลขเท่านั้น (13 หลักสำหรับนิติบุคคลไทย)" value="${esc(d.taxId||'')}"></div>
-    <div class="f"><label>Products</label><select name="products">${PM.products.map(x=>`<option ${x===d.products?'selected':''}>${esc(x)}</option>`).join('')}</select></div>
+    <div class="f"><label>Products</label><select name="products">${withCur(PM.products,d.products).map(x=>`<option ${x===d.products?'selected':''}>${esc(x)}</option>`).join('')}</select></div>
     <div class="f"><label>Status</label><select name="status">${PM.statuses.map(x=>`<option ${x===d.status?'selected':''}>${esc(x)}</option>`).join('')}</select></div>
     <div class="sect">ผู้ติดต่อ</div>
     <div class="f"><label>Contact Person (TH)</label><input name="contactTh" maxlength="200" value="${esc(d.contactTh||'')}"></div>
@@ -350,12 +355,12 @@ function openForm(p,notice){
     <div class="f hide" id="reasonBox"><label id="reasonLabel">เหตุผล *</label><select name="reason"></select></div>
     <div class="f two" id="nextBox"><label>งานที่ต้องทำต่อ (Next action)</label><input name="nextAction" maxlength="200" placeholder="เช่น โทรติดตามใบเสนอราคา" value="${esc(d.nextAction)}"></div>
     <div class="f" id="nextDateBox"><label id="nextDateLabel">วันติดตามครั้งถัดไป</label><input type="date" name="nextDate" value="${esc(d.nextDate)}"></div>
-    <div class="f hide" id="insBox"><label>Insurer ที่ปิดการขาย *</label><select name="insurer"><option value="">—</option>${PM.insurers.map(i=>`<option ${i===d.insurer?'selected':''}>${esc(i)}</option>`).join('')}</select></div>
+    <div class="f hide" id="insBox"><label>Insurer ที่ปิดการขาย *</label><select name="insurer"><option value="">—</option>${withCur(PM.insurers,d.insurer,d.insurerQuot||[]).map(i=>`<option ${i===d.insurer?'selected':''}>${esc(i)}</option>`).join('')}</select></div>
     <div class="f full"><label>Remark / Action</label><textarea name="remark" rows="2" maxlength="1000">${esc(d.remark)}</textarea>${isNew?'':'<span class="hint">ทุกครั้งที่แก้ข้อความแล้วกดบันทึก ระบบเก็บข้อความเดิมไว้ ดูย้อนหลังตามวันที่ได้จากปฏิทินด้านล่าง</span>'}</div>
     ${isNew?'':'<div class="full rcal" id="rcal"><b>Remark ย้อนหลัง</b> <span class="hint">กำลังโหลด…</span></div>'}
     <details class="more"><summary>ข้อมูลเพิ่มเติม (ไม่บังคับ)</summary><div class="grid">
       <div class="f"><label>Member (จำนวนพนักงาน)</label><input type="number" min="0" name="members" value="${d.members}"></div>
-      <div class="f full"><label>Insurer - Quotations (เลือกได้หลายบริษัท)</label><div class="chips">${PM.insurers.map(i=>`<label><input type="checkbox" name="iq" value="${esc(i)}" ${(d.insurerQuot||[]).includes(i)?'checked':''}>${esc(i)}</label>`).join('')}</div></div>
+      <div class="f full"><label>Insurer - Quotations (เลือกได้หลายบริษัท)</label><div class="chips">${withCur(PM.insurers,d.insurerQuot||[]).map(i=>`<label><input type="checkbox" name="iq" value="${esc(i)}" ${(d.insurerQuot||[]).includes(i)?'checked':''}>${esc(i)}</label>`).join('')}</div></div>
     </div></details>
     ${hist.length?`<div class="hist"><b>ประวัติการเปลี่ยนแปลงล่าสุด</b>${hist.map(h=>`<div>${esc(h.time.slice(0,16))} · ${esc(h.user)} · ${esc(h.text)}</div>`).join('')}</div>`:''}
     <div class="err full" id="fe"></div></form>
@@ -530,7 +535,7 @@ async function bDash(){
   if(d.leaders&&d.leaders.length&&BF.team==='All'){
     h+=`<div class="tgt-panel"><h2>รวมยอดตาม VP / AVP <small>(ยอดรวมของทีมที่แต่ละคนดูแล — ทีมที่มีผู้ดูแลหลายคนแสดงในทุกคน ยอดรวมบริษัทดูจากด้านบนซึ่งนับทีมละครั้ง)</small></h2><div class="tgt-scroll"><table><thead><tr><th>ผู้ดูแล</th><th class="lt">ทีม</th><th>เป้า</th><th>ยอดจริง</th><th>Achievement</th><th>สถานะ</th></tr></thead><tbody>`+
     d.leaders.map(g=>{const b=BF.kind==='prem'?g.budgetPrem:g.budgetComm,a=BF.kind==='prem'?g.actualPrem:g.actualComm,ac=BF.kind==='prem'?g.achPrem:g.achComm;
-      return `<tr><td>${g.name?`<b>${esc(g.name)}</b> <small>${esc(g.role)}</small>`:'<span class="hint">ยังไม่มีผู้ดูแล</span>'}</td><td class="lt">${g.teams.map(esc).join(', ')}</td><td>${bz(b)}</td><td>${g.hasData?bn(a):'-'}</td><td>${bp(ac)}</td><td>${chip(StatusLike(ac,b>0,g.hasData))}</td></tr>`}).join('')+`</tbody></table></div></div>`;
+      return `<tr><td>${g.name?`<b>${esc(g.name)}</b> <small>${esc(posName(g))}</small>`:'<span class="hint">ยังไม่มีผู้ดูแล</span>'}</td><td class="lt">${g.teams.map(esc).join(', ')}</td><td>${bz(b)}</td><td>${g.hasData?bn(a):'-'}</td><td>${bp(ac)}</td><td>${chip(StatusLike(ac,b>0,g.hasData))}</td></tr>`}).join('')+`</tbody></table></div></div>`;
   }
   if(d.scope!=='self'&&(d.scope==='team'||BF.team!=='All')){
     const rows=memberTable(d.members.map(x=>({...x})),BF.kind); const top=rows.filter(r=>r._rank).sort((a,b)=>a._rank-b._rank).slice(0,5);
@@ -551,7 +556,7 @@ function execHTML(x,y){
   const row=r=>`<tr class="${/Total/.test(r.label)?'tgt-tot-row':''}"><td>${esc(r.label)}</td>${r.per.map(v=>`<td>${bz(v)}</td>`).join('')}<td><b>${bz(r.total)}</b></td><td>${bp(r.pct)}</td><td>${r.prev==null?'-':bp(r.vsPrev)}</td></tr>`;
   const th=`<thead><tr><th>Metric</th>${x.divisions.map(d=>`<th>${esc(d)} Division</th>`).join('')}<th>Total ${y}</th><th>% of Total</th><th>vs ${y-1}</th></tr></thead>`;
   return `<div class="tgt-two"><div class="tgt-panel"><h2>Executive Summary — NB vs RW (เป้า ${y})</h2><div class="tgt-scroll"><table>${th}<tbody>${x.nbrw.map(row).join('')}</tbody></table></div></div>
-   <div class="tgt-panel"><h2>Executive Summary — Products (เป้า ${y})</h2><div class="tgt-scroll"><table>${th}<tbody>${x.products.map(row).join('')}</tbody></table></div><p class="tgt-note">Division/Product ของแต่ละทีมเป็นสมมติฐานของเดโม (ปรับได้ใน Master Data)</p></div></div>`;
+   <div class="tgt-panel"><h2>Executive Summary — Products (เป้า ${y})</h2><div class="tgt-scroll"><table>${th}<tbody>${x.products.map(row).join('')}</tbody></table></div><p class="tgt-note">Division และ Product ของแต่ละทีม Admin กำหนดที่ จัดการสิทธิ์ &gt; ทีมและลูกทีม</p></div></div>`;
 }
 // ===== ผลงาน (ทีม + รายบุคคล) =====
 let PS={col:'_rank',dir:1,q:''};
@@ -670,7 +675,7 @@ function tDraw(){
   const secs=k=>TG.mode==='team'?['RW','NB'].map(s=>({id:s,rows:TG.lines.map((l,idx)=>({l,idx})).filter(x=>x.l.sec===s).map(x=>({label:x.l.label,vals:x.l[k],canEdit:x.l.canEdit,idx:x.idx,del:true})),sub:`Total - ${s}`}))
     :[{id:'ind',rows:TG.lines.map((l,idx)=>({label:l.label,vals:l[k],canEdit:true,idx})),sub:null}];
   const o=k=>TG.mode==='team'?{grandLabel:k==='prem'?'Premium Total':'Comm Total',first:'Team'}:{grandLabel:'รวมรายบุคคล',first:'Sales',teamVals:TG.teamVals[k],teamName:TG.team};
-  const add=TG.mode==='team'&&BM.manageTeams.length?`<div class="tgt-addrow"><b>เพิ่มแถวเป้า</b><select id="aTeam" aria-label="Team">${BM.manageTeams.map(t=>`<option>${t}</option>`).join('')}</select><select id="aProd" aria-label="Product">${BM.products.map(p=>`<option>${p}</option>`).join('')}</select><select id="aBiz" aria-label="Type"><option value="RW">RW</option><option value="NB">NB</option></select><button type="button" class="sec" id="aBtn">+ เพิ่ม</button></div>`:'';
+  const add=TG.mode==='team'&&BM.manageTeams.length?`<div class="tgt-addrow"><b>เพิ่มแถวเป้า</b><select id="aTeam" aria-label="Team">${BM.manageTeams.map(t=>`<option>${t}</option>`).join('')}</select><select id="aProd" aria-label="Product">${(BM.productsActive||BM.products).map(p=>`<option>${esc(p)}</option>`).join('')}</select><select id="aBiz" aria-label="Type"><option value="RW">RW</option><option value="NB">NB</option></select><button type="button" class="sec" id="aBtn">+ เพิ่ม</button></div>`:'';
   $('#tBody').innerHTML=`<p class="tgt-note">${TG.mode==='team'?'แก้ตัวเลขในช่องได้โดยตรง หรือคัดลอกจาก Excel แล้ววาง (Ctrl+V) ที่ช่องแรกที่ต้องการ · ช่องว่าง/"-" = 0 · รวมรายเดือนและรวมทั้งปีคำนวณให้อัตโนมัติ · เป้าระดับ Division/Company คือผลรวมของเป้าทีม (ไม่ต้องกรอกซ้ำ จึงไม่มีการบวกซ้ำ)':'เป้ารายบุคคลไม่บังคับ — ใช้คำนวณ Achievement รายคน · แสดงส่วนต่างจากเป้าทีมให้เห็นว่ายังเหลือเป้าที่ยังไม่ได้จัดสรรเท่าไร'}</p>${add}
    <h2 class="tgt-h">PREMIUM TARGET BY ${TG.mode==='team'?'ALL':'MEMBER'} — ${TG.year}</h2>${sheetHTML('prem',secs('prem'),o('prem'))}
    <h2 class="tgt-h cm">COMMISSION TARGET BY ${TG.mode==='team'?'ALL':'MEMBER'} — ${TG.year}</h2>${sheetHTML('comm',secs('comm'),o('comm'))}
@@ -763,11 +768,11 @@ async function eClear(){
 function admToast(t,k){let m=document.getElementById('admToast');if(!m){m=document.createElement('div');m.id='admToast';m.setAttribute('role','status');m.style.cssText='position:fixed;right:16px;bottom:16px;max-width:380px;padding:10px 14px;border-radius:10px;color:#fff;z-index:30;font-size:14px';document.body.appendChild(m)}m.style.background=k==='bad'?'#a93226':'#117044';m.textContent=t;m.style.display='block';clearTimeout(m._t);m._t=setTimeout(()=>{m.style.display='none'},4500)}
 let adminTab='users';
 async function renderAdmin(){
-  const T=[['users','ผู้ใช้และสิทธิ์'],['teams','ทีมและลูกทีม'],['labels','ชื่อหัวข้อและลำดับ'],['import','นำเข้าข้อมูล'],...(me.role==='Admin'?[['trash','ดีลที่ถูกลบ']]:[]),['audit','Audit log']];
+  const T=[['users','ผู้ใช้และสิทธิ์'],['teams','ทีมและลูกทีม'],...(me.role==='Admin'?[['master','ข้อมูลตัวเลือก']]:[]),['labels','ชื่อหัวข้อและลำดับ'],['import','นำเข้าข้อมูล'],...(me.role==='Admin'?[['trash','ดีลที่ถูกลบ']]:[]),['audit','Audit log']];
   if(!T.some(x=>x[0]===adminTab)) adminTab='users';
   $('#page').innerHTML=`<div class="tabs">${T.map(([k,l])=>`<button data-t="${k}" class="${adminTab===k?'on':''}">${l}</button>`).join('')}</div><div id="adm"></div>`;
   $('#page').onclick=e=>{if(e.target.dataset.t){adminTab=e.target.dataset.t;renderAdmin()}};
-  adminTab==='users'?adminUsers():adminTab==='teams'?adminTeams():adminTab==='labels'?adminLabels():adminTab==='import'?adminImport():adminTab==='trash'?adminTrash():adminAudit();
+  adminTab==='users'?adminUsers():adminTab==='teams'?adminTeams():adminTab==='master'?adminMaster():adminTab==='labels'?adminLabels():adminTab==='import'?adminImport():adminTab==='trash'?adminTrash():adminAudit();
 }
 // ---------- ชื่อหัวข้อและลำดับเมนู/แท็บ ----------
 async function adminLabels(){
@@ -793,6 +798,44 @@ async function adminLabels(){
     }
   };
 }
+// ---------- ข้อมูลตัวเลือก (ระยะที่ 9, เฉพาะ Admin): Division / Product / Type / ตำแหน่ง / บริษัทประกัน ----------
+const MASTER=[
+ ['division','Division','กลุ่มงานของทีม ใช้แยกคอลัมน์ในรายงาน Budget',20,'ทีม'],
+ ['bgt_product','Product ของทีม / Budget','ใช้ตอนเพิ่มทีมและตั้งเป้า Budget',30,'ทีม/เป้า/ยอด'],
+ ['p_product','Products ของ Prospect','ใช้ในฟอร์มและตัวกรองของ Prospect',30,'ดีล'],
+ ['type','Type ของผู้ใช้','ป้ายบอกประเภท ไม่มีผลต่อสิทธิ์',20,'ผู้ใช้'],
+ ['position','ตำแหน่ง','ตำแหน่งใหม่ต้องเลือกว่าใช้สิทธิ์เหมือนตำแหน่งหลักใด ตำแหน่งหลักปิดหรือลบไม่ได้',20,'ผู้ใช้'],
+ ['insurer','บริษัทประกัน','ใช้ในช่อง Insurer และ Insurer - Quotations ของ Prospect',40,'ดีล']];
+const BASE_TH={VP:'VP (เห็นและแก้ทีมที่ Admin ติ๊กให้)',AVP:'AVP (เห็นและแก้ทีมที่ Admin ติ๊กให้)',M:'M (ทั้งทีมของตัวเอง ทีมละ 1 คน)',AM:'AM (เฉพาะงานของตัวเอง)','Sale Rep.':'Sale Rep. (เฉพาะงานของตัวเอง)'};
+let masterKind='division';
+async function adminMaster(){
+  const r=await api('/api/admin/master'); if(r.status!==200){$('#adm').innerHTML=`<div class="box err">${esc(r.data?.error||'เปิดไม่ได้')}</div>`;return}
+  const L=r.data.lists;
+  const draw=(msg,bad)=>{
+    const [k,title,hint,max,unit]=MASTER.find(x=>x[0]===masterKind), it=L[k]||[], pos=k==='position';
+    $('#adm').innerHTML=`<div class="box"><b>ข้อมูลตัวเลือก</b><p class="hint" style="margin:6px 0 0">เพิ่มรายการที่ใช้ในฟอร์มต่างๆ ได้เอง มีผลเมื่อผู้ใช้รีเฟรชหน้า · <b>ปิดใช้</b> = ไม่ให้เลือกในรายการใหม่ แต่ข้อมูลเดิมยังอยู่ครบ · <b>ลบ</b> ได้เฉพาะที่ไม่มีข้อมูลใช้ · เปลี่ยนชื่อไม่ได้ ให้เพิ่มชื่อใหม่แล้วปิดชื่อเดิม · ทุกการแก้ไขบันทึกใน Audit log</p>
+     <div class="mkinds" role="group" aria-label="เลือกรายการ">${MASTER.map(([v,l])=>`<button type="button" data-mk="${v}" class="${v===k?'act':''}" aria-pressed="${v===k}">${esc(l)}</button>`).join('')}</div></div>
+    <div class="box"><h3>${esc(title)} (${it.length})</h3><p class="hint" style="margin:0 0 10px">${esc(hint)}</p>
+     <form id="mAdd" class="madd"><input name="name" maxlength="${max}" placeholder="ชื่อใหม่" aria-label="ชื่อใหม่" autocomplete="off">${pos?`<select name="base" aria-label="ใช้สิทธิ์เหมือน"><option value="">— ใช้สิทธิ์เหมือน —</option>${r.data.bases.map(b=>`<option value="${esc(b)}">${esc(BASE_TH[b]||b)}</option>`).join('')}</select>`:''}<button class="act">เพิ่ม</button> <span id="mMsg" role="status" style="color:var(--${bad?'bad':'ok'})">${esc(msg||'')}</span></form>
+     <div class="tbl"><table><tr><th>ลำดับ</th><th>ชื่อ</th>${pos?'<th>สิทธิ์</th>':''}<th>ใช้อยู่</th><th>สถานะ</th><th></th></tr>${it.map((x,i)=>`<tr data-n="${i}" style="${x.active?'':'opacity:.6'}"><td><button type="button" data-mmv="-1" ${i===0?'disabled':''} aria-label="ขึ้น">↑</button><button type="button" data-mmv="1" ${i===it.length-1?'disabled':''} aria-label="ลง">↓</button></td><td><b>${esc(x.name)}</b></td>${pos?`<td>${x.fixed?'<span class="hint">ตำแหน่งหลัก</span>':'เหมือน '+esc(x.base)}</td>`:''}<td>${x.used} ${esc(unit)}</td><td>${x.active?'เปิดใช้':'ปิดใช้'}</td>
+      <td class="acts">${x.fixed?'':`<button type="button" data-mact>${x.active?'ปิดใช้':'เปิดใช้'}</button> <button type="button" class="danger" data-mdel ${x.used?'disabled title="มีข้อมูลใช้อยู่ ลบไม่ได้ — ปิดใช้แทน"':''}>ลบ</button>`}</td></tr>`).join('')}</table></div></div>`;
+  };
+  const run=async(path,method,body,okText)=>{ const rr=await api(path,method,{kind:masterKind,...body}); if(rr.status===200) L[masterKind]=rr.data.items; draw(rr.status===200?okText:(rr.data?.error||'ไม่สำเร็จ'),rr.status!==200); return rr.status===200 };
+  draw();
+  $('#adm').onchange=null;
+  $('#adm').onsubmit=async e=>{ if(e.target.id!=='mAdd') return; e.preventDefault(); const f=e.target, name=f.elements.name.value.trim(), base=f.elements.base?f.elements.base.value:undefined;
+    const say=t=>{const m=$('#mMsg'); m.style.color='var(--bad)'; m.textContent=t};
+    if(!name){say('กรุณากรอกชื่อ');return} if(masterKind==='position'&&!base){say('กรุณาเลือกว่าใช้สิทธิ์เหมือนตำแหน่งใด');return}
+    const rr=await api('/api/admin/master','POST',{kind:masterKind,name,base}); if(rr.status===200){L[masterKind]=rr.data.items; draw('เพิ่ม '+name+' แล้ว')} else say(rr.data?.error||'ไม่สำเร็จ') };
+  $('#adm').onclick=async e=>{
+    const b=e.target.closest('button'); if(!b||b.disabled) return;
+    if(b.dataset.mk){masterKind=b.dataset.mk;draw();return}
+    const tr=b.closest('tr[data-n]'); if(!tr) return; const it=L[masterKind], n=+tr.dataset.n, x=it[n];
+    if(b.dataset.mmv){ const names=it.map(v=>v.name), m=n+(+b.dataset.mmv); [names[n],names[m]]=[names[m],names[n]]; await run('/api/admin/master/order','PUT',{names},'บันทึกลำดับแล้ว'); return }
+    if(b.dataset.mact!==undefined){ await run('/api/admin/master','PUT',{name:x.name,active:!x.active},(x.active?'ปิดใช้ ':'เปิดใช้ ')+x.name+' แล้ว'); return }
+    if(b.dataset.mdel!==undefined){ if(!confirm('ลบ '+x.name+' ออกจากรายการ?')) return; await run('/api/admin/master','DELETE',{name:x.name},'ลบ '+x.name+' แล้ว') }
+  };
+}
 const ymNow=()=>new Date().toISOString().slice(0,7);
 const optList=(arr,sel,ph)=>(ph!=null?`<option value="">${esc(ph)}</option>`:'')+arr.map(x=>{const v=Array.isArray(x)?x[0]:x,l=Array.isArray(x)?x[1]:x;return `<option value="${esc(v)}" ${v===sel?'selected':''}>${esc(l)}</option>`}).join('');
 // ---------- ก. ทีมและลูกทีม ----------
@@ -805,14 +848,14 @@ async function adminTeams(){
   <div class="box"><h3>รายชื่อทีม</h3><div class="tbl"><table><tr><th>ลำดับ</th><th>ชื่อทีม</th><th>Division</th><th>Product</th><th>VP / AVP</th><th>M</th><th>AM / Sale Rep.</th><th>ดีลเปิด</th><th>ใช้งาน</th><th></th></tr>`+
   teams.map((t,i)=>`<tr data-t="${esc(t.id)}" style="${t.active?'':'opacity:.6'}"><td><button data-up="${i}" ${i===0?'disabled':''} aria-label="ขึ้น">↑</button><button data-dn="${i}" ${i===teams.length-1?'disabled':''} aria-label="ลง">↓</button></td>
    <td><input name="name" value="${esc(t.name)}" maxlength="20" style="width:90px"></td>
-   <td><select name="division">${optList(D.divisions,t.division)}</select></td><td><select name="product">${optList(D.products,t.product)}</select></td>
-   <td>${(t.leaders||[]).length?t.leaders.map(x=>`${esc(x.name)} <span class="hint">${esc(x.role)}</span>`).join('<br>'):'<span class="hint">ไม่มี</span>'}</td>
+   <td><select name="division">${optList(withCur(D.divisions,t.division),t.division)}</select></td><td><select name="product">${optList(withCur(D.products,t.product),t.product)}</select></td>
+   <td>${(t.leaders||[]).length?t.leaders.map(x=>`${esc(x.name)} <span class="hint">${esc(posName(x))}</span>`).join('<br>'):'<span class="hint">ไม่มี</span>'}</td>
    <td>${t.manager?esc(t.manager.name)+(t.manager.type?` <span class="hint">${esc(t.manager.type)}</span>`:''):'<span class="hint">ไม่มี</span>'}</td>
-   <td>${t.members.filter(m=>m.active).length}<div class="hint">${t.members.map(m=>`${esc(m.name)} (${esc(m.role)}${m.type?' · '+esc(m.type):''}${m.active?'':' · ปิด'})`).join(', ')}</div></td>
+   <td>${t.members.filter(m=>m.active).length}<div class="hint">${t.members.map(m=>`${esc(m.name)} (${esc(posName(m))}${m.type?' · '+esc(m.type):''}${m.active?'':' · ปิด'})`).join(', ')}</div></td>
    <td>${t.refs.openDeals}<div class="hint">ทั้งหมด ${t.refs.deals}</div></td>
    <td><input type="checkbox" name="active" ${t.active?'checked':''}></td>
    <td><button class="act" data-save="${esc(t.id)}">บันทึก</button> <button data-del="${esc(t.id)}" ${t.canDelete?'':'disabled title="มีข้อมูลอ้างอิง ลบไม่ได้ — ปิดใช้งานแทน"'}>ลบ</button> <span class="hint" data-msg></span></td></tr>`).join('')+
-  `<tr id="newTeam"><td>+</td><td><input name="name" placeholder="ชื่อทีมใหม่" maxlength="20" style="width:90px"></td><td><select name="division">${optList(D.divisions,'TS')}</select></td><td><select name="product">${optList(D.products,'Group EB')}</select></td><td colspan="5"></td><td><button class="act" data-add="1">เพิ่มทีม</button> <span class="hint" data-msg></span></td></tr></table></div></div>
+  `<tr id="newTeam"><td>+</td><td><input name="name" placeholder="ชื่อทีมใหม่" maxlength="20" style="width:90px"></td><td><select name="division">${optList(D.divisions,D.divisions[0])}</select></td><td><select name="product">${optList(D.products,D.products[0])}</select></td><td colspan="5"></td><td><button class="act" data-add="1">เพิ่มทีม</button> <span class="hint" data-msg></span></td></tr></table></div></div>
   <div class="box"><h3>ย้ายลูกทีม</h3><div class="tgt-tool" style="gap:10px;flex-wrap:wrap;display:flex;align-items:flex-end">
    <label>คน<br><select id="mvUser">${optList(members.map(m=>[m.id,`${m.name} (${m.team}) · ดีลเปิด ${m.openDeals}`]),'','— เลือกสมาชิก —')}</select></label>
    <label>ย้ายไปทีม<br><select id="mvTeam">${optList(active.map(t=>t.name),'','— เลือกทีม —')}</select></label>
@@ -949,7 +992,7 @@ function iwBind(){
   const S=IW, root=$('#adm');
   const f=$('#iwFile'); if(f) f.onchange=async()=>{const file=f.files[0]; if(!file) return; S.busy=true;$('#iwMsg').textContent='กำลังอ่านไฟล์…';
     const buf=await file.arrayBuffer(); let r,d=null; try{r=await fetch('/api/admin/import/upload',{method:'POST',headers:{'X-Requested-With':'salesforce','Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(file.name)},body:buf}); try{d=await r.json()}catch{}}catch{r={status:0}}
-    S.busy=false; if(r.status===200){const ins=await api('/api/prospects/meta'); S.insurers=ins.status===200?(ins.data.insurers||[]):[]; Object.assign(S,{sid:d.sessionId,fileName:d.fileName,sheets:d.sheets,step:2,mapping:{},insMap:{},ownMap:{},report:null,result:null,headerRow:0,prev:null,sheet:(d.sheets.find(s=>s.kindGuess)||d.sheets[0]||{}).name||''}); const g=d.sheets.find(s=>s.name===S.sheet); S.kind=g&&g.kindGuess==='budget'?'target':'prospect'; iwRender()} else {$('#iwMsg').style.color='var(--bad)';$('#iwMsg').textContent=(d&&d.error)||'อัปโหลดไม่สำเร็จ'}};
+    S.busy=false; if(r.status===200){const ins=await api('/api/prospects/meta'); S.insurers=ins.status===200?(ins.data.insurersAll||ins.data.insurers||[]):[]; Object.assign(S,{sid:d.sessionId,fileName:d.fileName,sheets:d.sheets,step:2,mapping:{},insMap:{},ownMap:{},report:null,result:null,headerRow:0,prev:null,sheet:(d.sheets.find(s=>s.kindGuess)||d.sheets[0]||{}).name||''}); const g=d.sheets.find(s=>s.name===S.sheet); S.kind=g&&g.kindGuess==='budget'?'target':'prospect'; iwRender()} else {$('#iwMsg').style.color='var(--bad)';$('#iwMsg').textContent=(d&&d.error)||'อัปโหลดไม่สำเร็จ'}};
   root.onclick=async e=>{const d=e.target.dataset;
     if(d.rb){ if(!confirm('ย้อนการนำเข้า batch #'+d.rb+' ? (ลบเฉพาะแถวของ batch นี้ ถ้ายังไม่ถูกแก้ต่อ)')) return; const r=await api('/api/admin/import/batches/'+d.rb+'/rollback','POST',{}); if(r.status===200){admToast(`ย้อนแล้ว: ลบ ${r.data.removed} คืนค่าเดิม ${r.data.restored}`); S.batches=null; S.sample=0; if(S.step===9) IW=iwNew(); adminImport()} else {admToast(r.data?.error||'ย้อนไม่สำเร็จ','bad'); const m=$('#iwErr'); if(m) m.textContent=r.data?.error||''} return}
     if(!d.iw) return;
@@ -989,17 +1032,19 @@ const defMods=(role,team)=>role==='Admin'?['budget','prospect','admin']:teamless
 async function adminUsers(){
   const r=await api('/api/admin/users'); if(r.status!==200){$('#adm').innerHTML=`<div class="box err">${esc(r.data?.error||'เปิดไม่ได้')}</div>`;return}
   const {users,allModules,roles,teams,isAdmin,types,grantTeams}=r.data;
+  // ชื่อตำแหน่ง -> ระดับสิทธิ์ (ตำแหน่งที่ Admin ตั้งเพิ่มใช้สิทธิ์ของตำแหน่งหลัก)
+  const BASE={}; (r.data.positions||[]).forEach(p=>BASE[p.name]=p.base); users.forEach(u=>BASE[posName(u)]=u.role); const baseOf=n=>BASE[n]||n;
   // บัญชีที่แก้ได้เฉพาะ Admin: บทบาทระดับสูง หรือมีสิทธิ์ admin
   const locked=u=>!isAdmin&&u.id!==me.id&&(teamless(u.role)||u.modules.includes('admin'));
   const pend=users.filter(u=>u.pending), act=users.filter(u=>!u.pending);
   me.pending=pend.length; renderNav();
-  const roleOpts=(cur)=>(roles.includes(cur)?'':`<option value="${esc(cur)}" selected>${esc(cur)}</option>`)+roles.map(x=>`<option value="${x}" ${x===cur?'selected':''}>${esc(x)}</option>`).join('');
+  const roleOpts=(cur)=>(roles.includes(cur)?'':`<option value="${esc(cur)}" selected>${esc(cur)}</option>`)+roles.map(x=>`<option value="${esc(x)}" ${x===cur?'selected':''}>${esc(x)}${baseOf(x)!==x?` (สิทธิ์ ${esc(baseOf(x))})`:''}</option>`).join('');
   const teamOpts=(cur)=>`<option value="">— เลือกทีม —</option>`+teams.map(t=>`<option ${t===cur?'selected':''}>${esc(t)}</option>`).join('');
   const modBox=(u,self,pre)=>allModules.map(m=>`<label><input type="checkbox" name="m" value="${m}" ${pre.includes(m)?'checked':''} ${(self||!isAdmin)&&m==='admin'||locked(u)?'disabled':''}>${modTh[m]}</label>`).join('');
   // Type (AE / Sale): เฉพาะตำแหน่งที่สังกัดทีม; ทีมที่ดูได้: เฉพาะ VP / AVP
-  const typeSel=(cur,role,dis)=>`<select name="type" aria-label="Type" class="${teamless(role)?'hide':''}" ${dis?'disabled':''}><option value="">— เลือก Type —</option>${types.map(x=>`<option ${x===cur?'selected':''}>${esc(x)}</option>`).join('')}</select><span class="hint ${teamless(role)?'':'hide'}" data-notype>-</span>`;
+  const typeSel=(cur,role,dis)=>`<select name="type" aria-label="Type" class="${teamless(role)?'hide':''}" ${dis?'disabled':''}><option value="">— เลือก Type —</option>${withCur(types,cur).map(x=>`<option ${x===cur?'selected':''}>${esc(x)}</option>`).join('')}</select><span class="hint ${teamless(role)?'':'hide'}" data-notype>-</span>`;
   const viewBox=(u,role)=>`<div class="vteams ${isExec(role)?'':'hide'}" data-view><b>ทีมที่ดูได้</b>${isAdmin?`<label><input type="checkbox" data-allteams ${grantTeams.length&&grantTeams.every(t=>u.viewTeams.includes(t))?'checked':''}>ทุกทีม</label>`:''}${grantTeams.map(t=>`<label><input type="checkbox" name="vt" value="${esc(t)}" ${u.viewTeams.includes(t)?'checked':''} ${isAdmin?'':'disabled'}>${esc(t)}</label>`).join('')}</div>`;
-  $('#adm').innerHTML=`<div class="box"><b>วิธีกำหนดสิทธิ์</b><p class="hint" style="margin:6px 0 0">1) ให้พนักงานกด “สมัครสมาชิก” ที่หน้าเข้าสู่ระบบ → 2) คำขอจะขึ้นในกล่อง “รออนุมัติ” ด้านล่าง → 3) เลือก <b>ตำแหน่ง</b> <b>ทีม</b> และ <b>Type</b> (AE หรือ Sale) แล้วกด อนุมัติ · <b>VP / AVP</b> เห็นและแก้ไขได้เฉพาะทีมที่ Admin ติ๊กใน “ทีมที่ดูได้” · <b>M</b> เห็นทั้งทีมของตัวเอง · <b>AM / Sale Rep.</b> เห็นเฉพาะงานของตัวเอง · การแก้ไขมีผลทันที (ผู้ใช้ต้องรีเฟรชหน้า) และบันทึกใน Audit log · ชื่อที่แสดงของ AM / Sale Rep. ต้องตรงกับชื่อเซลส์ในข้อมูล Prospect จึงจะเห็นดีลของตัวเอง</p></div>
+  $('#adm').innerHTML=`<div class="box"><b>วิธีกำหนดสิทธิ์</b><p class="hint" style="margin:6px 0 0">1) ให้พนักงานกด “สมัครสมาชิก” ที่หน้าเข้าสู่ระบบ → 2) คำขอจะขึ้นในกล่อง “รออนุมัติ” ด้านล่าง → 3) เลือก <b>ตำแหน่ง</b> <b>ทีม</b> และ <b>Type</b> แล้วกด อนุมัติ · <b>VP / AVP</b> เห็นและแก้ไขได้เฉพาะทีมที่ Admin ติ๊กใน “ทีมที่ดูได้” · <b>M</b> เห็นทั้งทีมของตัวเอง · <b>AM / Sale Rep.</b> เห็นเฉพาะงานของตัวเอง · การแก้ไขมีผลทันที (ผู้ใช้ต้องรีเฟรชหน้า) และบันทึกใน Audit log · ชื่อที่แสดงของ AM / Sale Rep. ต้องตรงกับชื่อเซลส์ในข้อมูล Prospect จึงจะเห็นดีลของตัวเอง</p></div>
   <div id="tmpbox"></div>`+
   (pend.length?`<div class="box" style="border-color:#e0a82e"><h3>รออนุมัติ (${pend.length})</h3><div class="tbl"><table><tr><th>ผู้สมัคร</th><th>ตำแหน่ง</th><th>ทีม</th><th>Type</th><th>เมนูที่ใช้ได้</th><th></th></tr>`+
     pend.map(u=>`<tr data-u="${esc(u.id)}" data-pend="1"><td><b>${esc(u.name)}</b><div class="hint">${esc(u.id)} · สมัคร ${esc(u.createdAt)}</div></td>
@@ -1008,13 +1053,13 @@ async function adminUsers(){
      <td><button class="act" data-ok="${esc(u.id)}">อนุมัติ</button> <button data-no="${esc(u.id)}">ปฏิเสธ</button> <span class="hint" data-msg></span></td></tr>`).join('')+`</table></div></div>`:'')+
   `<div class="box"><h3>ผู้ใช้ทั้งหมด (${act.length})</h3><div class="tbl"><table><tr><th>ผู้ใช้</th><th>ตำแหน่ง</th><th>ทีม</th><th>Type</th><th>เมนูที่ใช้ได้</th><th>เปิดใช้งาน</th><th></th></tr>`+
     act.map(u=>{const self=u.id===me.id;return `<tr data-u="${esc(u.id)}"><td>${u.registered?`<input name="name" value="${esc(u.name)}" maxlength="80" style="width:150px">`:`<b>${esc(u.name)}</b>`}<div class="hint">${esc(u.id)}${u.registered&&!u.placeholder?' · สมัครเอง':''}${u.placeholder?' · บัญชีรอเปิดใช้ (สร้างจากการนำเข้า — เมื่อพร้อมใช้ ติ๊กเปิดใช้งานและรีเซ็ตรหัสผ่าน)':''}${u.mustChange?' · ต้องเปลี่ยนรหัส':''}${u.openDeals?` · ดีลเปิด <b>${u.openDeals}</b>`:''}</div></td>
-     <td><select name="role" ${self||locked(u)?'disabled':''}>${roleOpts(u.role)}</select>${locked(u)?'<div class="hint">แก้ได้เฉพาะ Admin</div>':''}</td>
+     <td><select name="role" ${self||locked(u)?'disabled':''}>${roleOpts(posName(u))}</select>${locked(u)?'<div class="hint">แก้ได้เฉพาะ Admin</div>':''}</td>
      <td><select name="team" class="${teamless(u.role)?'hide':''}" ${(teamless(u.role)||u.team||locked(u))?'disabled':''} ${u.team&&!teamless(u.role)?'title="ย้ายทีมที่แท็บ ทีมและลูกทีม (เก็บประวัติ + จัดการดีลที่เปิดอยู่)"':''}><option value="">-</option>${teams.map(t=>`<option ${t===u.team?'selected':''}>${esc(t)}</option>`).join('')}${u.team&&!teams.includes(u.team)?`<option selected>${esc(u.team)}</option>`:''}</select>${u.team?'<div class="hint" data-mvhint>ย้ายทีม: แท็บ “ทีมและลูกทีม”</div>':''}${viewBox(u,u.role)}</td><td>${typeSel(u.type,u.role,locked(u))}${!teamless(u.role)&&!u.type?'<div class="hint" data-notset>ยังไม่ระบุ</div>':''}</td>
      <td class="mods">${modBox(u,self,u.modules)}</td>
      <td><input type="checkbox" name="active" ${u.active?'checked':''} ${self||locked(u)?'disabled':''}></td><td class="acts">${locked(u)?'':`<button class="act" data-save="${esc(u.id)}">บันทึก</button>`} ${self||locked(u)?'':`<button data-reset="${esc(u.id)}" title="ออกรหัสผ่านชั่วคราวให้ผู้ใช้">รีเซ็ตรหัสผ่าน</button>`} ${u.openDeals?`<button data-td="${esc(u.id)}" title="โอนดีลที่ยังเปิดอยู่ทั้งหมดให้คนอื่น (จำเป็นก่อนปิดบัญชี)">โอนดีลทั้งหมดให้…</button>`:''} ${isAdmin&&!self?`<button data-deluser="${esc(u.id)}" class="danger" title="ลบบัญชีออกจากระบบถาวร">ลบผู้ใช้</button>`:''} <span class="hint" data-msg></span></td></tr>`}).join('')+`</table></div></div>`;
-  const rowBody=tr=>{const role=tr.querySelector('[name=role]').value; const b={role,team:tr.querySelector('[name=team]').value||null,active:tr.dataset.pend?true:tr.querySelector('[name=active]').checked,modules:[...tr.querySelectorAll('[name=m]:checked')].map(x=>x.value)};
-    if(!teamless(role)) b.type=tr.querySelector('[name=type]').value; if(isExec(role)&&isAdmin) b.viewTeams=[...tr.querySelectorAll('[name=vt]:checked')].map(x=>x.value); return b};
-  const rowBad=b=>!teamless(b.role)&&!b.team?'กรุณาเลือกทีม':!teamless(b.role)&&!b.type?'กรุณาเลือก Type (AE หรือ Sale)':isExec(b.role)&&isAdmin&&!b.viewTeams.length?'กรุณาติ๊กทีมที่ดูได้อย่างน้อย 1 ทีม':'';
+  const rowBody=tr=>{const role=tr.querySelector('[name=role]').value, lv=baseOf(role); const b={role,team:tr.querySelector('[name=team]').value||null,active:tr.dataset.pend?true:tr.querySelector('[name=active]').checked,modules:[...tr.querySelectorAll('[name=m]:checked')].map(x=>x.value)};
+    if(!teamless(lv)) b.type=tr.querySelector('[name=type]').value; if(isExec(lv)&&isAdmin) b.viewTeams=[...tr.querySelectorAll('[name=vt]:checked')].map(x=>x.value); return b};
+  const rowBad=b=>!teamless(baseOf(b.role))&&!b.team?'กรุณาเลือกทีม':!teamless(baseOf(b.role))&&!b.type?'กรุณาเลือก Type':isExec(baseOf(b.role))&&isAdmin&&!b.viewTeams.length?'กรุณาติ๊กทีมที่ดูได้อย่างน้อย 1 ทีม':'';
   const say=(tr,ok,t)=>{const m=tr.querySelector('[data-msg]'); m.style.color=ok?'var(--ok)':'var(--bad)'; m.textContent=t};
   $('#adm').onclick=async e=>{
     const d=e.target.dataset; const tr=e.target.closest('tr');
@@ -1035,16 +1080,16 @@ async function adminUsers(){
       if(typed.trim()!==x.id){say(tr,false,'ชื่อผู้ใช้ที่พิมพ์ไม่ตรง — ยังไม่ได้ลบ');return}
       const rr=await api('/api/admin/users/'+encodeURIComponent(x.id),'DELETE'); if(rr.status===200){admToast('ลบผู้ใช้ '+x.name+' แล้ว'+(rr.data.kept?' (ดีล/ยอดเดิมยังอยู่ในชื่อเดิม)':'')); adminUsers()} else say(tr,false,rr.data?.error||'ไม่สำเร็จ'); return }
     if(d.save){ const body=rowBody(tr), bad=body.active&&d.save!==me.id?rowBad(body):''; if(bad){say(tr,false,bad);return} const nm=tr.querySelector('[name=name]'); if(nm) body.name=nm.value;
-      if(d.save===me.id){body.role=me.role;body.active=true;if(!body.modules.includes('admin'))body.modules.push('admin')}
+      if(d.save===me.id){body.role=posName(me);body.active=true;if(!body.modules.includes('admin'))body.modules.push('admin')}
       const rr=await api('/api/admin/users/'+encodeURIComponent(d.save),'PUT',body); say(tr,rr.status===200,rr.status===200?'บันทึกแล้ว':(rr.data?.error||'ไม่สำเร็จ')); }
   };
   $('#adm').onchange=e=>{const tr=e.target.closest('tr'); if(!tr) return;
-    if(e.target.name==='role'){ const rl=e.target.value, tl=teamless(rl), ts=tr.querySelector('[name=team]'); if(tl){ts.disabled=true;ts.value=''} else if(tr.dataset.pend||!ts.value) ts.disabled=false;
+    if(e.target.name==='role'){ const rl=baseOf(e.target.value), tl=teamless(rl), ts=tr.querySelector('[name=team]'); if(tl){if(ts.value) ts.dataset.was=ts.value; ts.disabled=true;ts.value=''} else {if(!ts.value&&ts.dataset.was) ts.value=ts.dataset.was; ts.disabled=!!(ts.value&&!tr.dataset.pend&&ts.dataset.was)}
       const show=(q,on)=>{const x=tr.querySelector(q); if(x) x.classList.toggle('hide',!on)}; show('[name=team]',!tl); show('[data-mvhint]',!tl); show('[name=type]',!tl); show('[data-notype]',tl); show('[data-view]',isExec(rl)) }
     if(e.target.dataset.allteams!==undefined) tr.querySelectorAll('[name=vt]').forEach(c=>c.checked=e.target.checked);
     if(e.target.name==='type'&&e.target.value) tr.querySelector('[data-notset]')?.remove();
     if(e.target.name==='vt'){ const all=tr.querySelector('[data-allteams]'); if(all) all.checked=[...tr.querySelectorAll('[name=vt]')].every(c=>c.checked) }
-    if(tr.dataset.pend&&(e.target.name==='role'||e.target.name==='team')){ const m=defMods(tr.querySelector('[name=role]').value,tr.querySelector('[name=team]').value); tr.querySelectorAll('[name=m]').forEach(c=>c.checked=m.includes(c.value)) } };
+    if(tr.dataset.pend&&(e.target.name==='role'||e.target.name==='team')){ const m=defMods(baseOf(tr.querySelector('[name=role]').value),tr.querySelector('[name=team]').value); tr.querySelectorAll('[name=m]').forEach(c=>c.checked=m.includes(c.value)) } };
 }
 // ระยะที่ 7: แสดงข้อมูลก่อน/หลังแก้ไข (เฉพาะช่องที่เปลี่ยน; สร้างใหม่/ลบ แสดงทุกช่องที่มีค่า)
 const AUD_SKIP=['owner_id','seq','updated_at','updated_by','created_at','batch'];

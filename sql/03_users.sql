@@ -5,7 +5,7 @@ create or replace function public._active_teams() returns text[] language sql st
 $$;
 
 create or replace function public._uview(x public.profiles) returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
-  select jsonb_build_object('id', x.username, 'name', x.name, 'role', x.role, 'team', x.team, 'type', x.sales_type, 'modules', to_jsonb(x.modules),
+  select jsonb_build_object('id', x.username, 'name', x.name, 'role', x.role, 'position', coalesce(x.pos_name, x.role), 'team', x.team, 'type', x.sales_type, 'modules', to_jsonb(x.modules),
     'viewTeams', case when x.role in ('VP', 'AVP') then to_jsonb(public._scope_teams(x)) else '[]'::jsonb end,
     'active', x.active, 'pending', x.pending, 'registered', true, 'mustChange', x.must_change,
     'createdAt', to_char(x.created_at at time zone 'Asia/Bangkok', 'YYYY-MM-DD HH24:MI:SS'), 'placeholder', x.placeholder,
@@ -21,8 +21,13 @@ begin
     'users', coalesce((select jsonb_agg(public._uview(p) order by p.pending desc, p.username) from public.profiles p where p.deleted_at is null), '[]'::jsonb),
     'allModules', jsonb_build_array('budget', 'prospect', 'admin'),
     -- ตำแหน่งระดับสูง (Admin / VP / AVP) ตั้งได้เฉพาะ Admin
-    'roles', case when u.role = 'Admin' then jsonb_build_array('Admin', 'VP', 'AVP', 'M', 'AM', 'Sale Rep.') else jsonb_build_array('M', 'AM', 'Sale Rep.') end,
-    'types', jsonb_build_array('AE', 'Sale'), 'grantTeams', to_jsonb(coalesce((select array_agg(name order by ord, name) from public.teams), '{}')),
+    -- base = ระดับสิทธิ์ของตำแหน่งนั้น (ตำแหน่งที่ Admin ตั้งเพิ่มใช้สิทธิ์เดียวกับ base)
+    'positions', case when u.role = 'Admin' then '[{"name":"Admin","base":"Admin"}]'::jsonb else '[]'::jsonb end
+      || coalesce((select jsonb_agg(jsonb_build_object('name', m.name, 'base', m.base) order by m.ord, m.name) from public.master_items m
+                   where m.kind = 'position' and m.active and (u.role = 'Admin' or not public._senior_role(m.base))), '[]'::jsonb),
+    'roles', to_jsonb(case when u.role = 'Admin' then array['Admin'] else '{}'::text[] end || array(select m.name from public.master_items m
+                   where m.kind = 'position' and m.active and (u.role = 'Admin' or not public._senior_role(m.base)) order by m.ord, m.name)),
+    'types', to_jsonb(public._m_names('type', true)), 'grantTeams', to_jsonb(coalesce((select array_agg(name order by ord, name) from public.teams), '{}')),
     'isAdmin', u.role = 'Admin',
     'teams', to_jsonb(public._active_teams()));
 end $$;
@@ -31,7 +36,7 @@ create or replace function public.api_admin_update_user(p_id text, b jsonb)
 returns jsonb language plpgsql security definer set search_path = public, extensions, auth, pg_temp as $$
 declare
   u public.profiles; t public.profiles; mods text[]; m text; v_role text; v_team text; v_active boolean; new_name text; od int;
-  changes text[] := '{}'; added text[]; removed text[]; v_type text; cur_teams text[]; new_teams text[]; snap jsonb;
+  changes text[] := '{}'; added text[]; removed text[]; v_type text; v_pos text; cur_teams text[]; new_teams text[]; snap jsonb;
 begin
   u := public._me();
   if not public._module_ok(u, 'admin') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
@@ -42,7 +47,10 @@ begin
   foreach m in array mods loop
     if m <> all (array['budget','prospect','admin']) then perform public._fail('PT400', 'โมดูลไม่ถูกต้อง'); end if;
   end loop;
-  v_role := b->>'role';
+  -- ส่งชื่อตำแหน่งมา: ตำแหน่งหลักใช้ชื่อเดียวกับระดับสิทธิ์ / ตำแหน่งที่ Admin ตั้งเพิ่มแปลงเป็นระดับสิทธิ์ (base)
+  v_pos := b->>'role';
+  select m.base into v_role from public.master_items m where m.kind = 'position' and m.name = v_pos and (m.active or m.name = coalesce(t.pos_name, t.role));
+  if not found then v_role := v_pos; end if;
   if v_role is null or v_role <> all (array['Admin','VP','AVP','M','AM','Sale Rep.']) then perform public._fail('PT400', 'Role ไม่ถูกต้อง'); end if;
   v_active := coalesce((b->>'active')::boolean, false);
   -- เฉพาะ Admin: ตั้ง/แก้บัญชีระดับสูง (Admin, VP, AVP) และให้/ถอนสิทธิ์ admin (กันผู้มีสิทธิ์ admin คนอื่นยึดระบบ)
@@ -52,9 +60,11 @@ begin
   end if;
   v_team := case when public._teamless(v_role) then null else nullif(b->>'team', '') end;
   if not public._teamless(v_role) and (v_team is null or v_team <> all (public._active_teams())) then perform public._fail('PT400', 'Team ไม่ถูกต้อง'); end if;
-  -- Type (AE/Sale) เป็นป้ายบอกประเภท ไม่มีผลต่อสิทธิ์ -- บังคับเฉพาะตำแหน่งที่สังกัดทีม
+  -- Type เป็นป้ายบอกประเภท ไม่มีผลต่อสิทธิ์ -- บังคับเฉพาะตำแหน่งที่สังกัดทีม
   v_type := case when public._teamless(v_role) then null else coalesce(nullif(b->>'type', ''), t.sales_type) end;
-  if not public._teamless(v_role) and ((v_type is null and v_active) or v_type not in ('AE', 'Sale')) then perform public._fail('PT400', 'กรุณาเลือก Type (AE หรือ Sale)'); end if;
+  if not public._teamless(v_role) and ((v_type is null and v_active) or (v_type is not null and not public._m_ok('type', v_type, t.sales_type))) then
+    perform public._fail('PT400', 'กรุณาเลือก Type (' || array_to_string(public._m_names('type', true), ' หรือ ') || ')');
+  end if;
   -- ทีมที่ VP/AVP ดูได้ (เฉพาะ Admin เปลี่ยนได้) -- ไม่ส่ง viewTeams มา = คงเดิม
   cur_teams := case when t.role in ('VP', 'AVP') then public._scope_teams(t) else '{}'::text[] end;
   new_teams := case when v_role not in ('VP', 'AVP') then '{}'::text[]
@@ -79,7 +89,7 @@ begin
   -- ตำแหน่งที่ไม่สังกัดทีมถือดีลไม่ได้ (ผู้รับผิดชอบดีลต้องเป็น M / AM / Sale Rep. ของทีม)
   if public._teamless(v_role) and not public._teamless(t.role) and od > 0 then
     perform public._log(u.username, 'ADMIN_USER', p_id, 'DENIED(open deals)', 'role ' || t.role || '->' || v_role || ': ดีลเปิด ' || od);
-    return public._deny(409, 'เปลี่ยนเป็น ' || v_role || ' ไม่ได้: ยังมีดีลที่เปิดอยู่ ' || od || ' รายการ — โอนดีลให้คนอื่นก่อน (ปุ่ม "โอนดีลทั้งหมดให้…")');
+    return public._deny(409, 'เปลี่ยนเป็น ' || v_pos || ' ไม่ได้: ยังมีดีลที่เปิดอยู่ ' || od || ' รายการ — โอนดีลให้คนอื่นก่อน (ปุ่ม "โอนดีลทั้งหมดให้…")');
   end if;
   if t.active and not v_active and od > 0 then
     perform public._log(u.username, 'ADMIN_USER', p_id, 'DENIED(open deals)', 'ปิดบัญชีไม่ได้: ดีลเปิด ' || od);
@@ -91,13 +101,13 @@ begin
     perform public._check_display_name(new_name, 'ชื่อที่แสดงไม่ถูกต้อง (2–80 ตัวอักษร)');
     if exists (select 1 from public.profiles x where x.id <> t.id and lower(x.name) = lower(new_name) and x.deleted_at is null) then perform public._fail('PT409', 'ชื่อที่แสดงซ้ำกับผู้ใช้อื่น'); end if;
   end if;
-  if t.id = u.id and (not v_active or v_role <> t.role or not ('admin' = any(mods))) then
+  if t.id = u.id and (not v_active or v_pos <> coalesce(t.pos_name, t.role) or not ('admin' = any(mods))) then
     perform public._log(u.username, 'ADMIN_USER', p_id, 'DENIED(self-lockout)');
     return public._deny(403, 'แก้สิทธิ์ admin/Role/สถานะของตัวเองไม่ได้ (กันล็อกตัวเองออก)');
   end if;
   if t.pending then changes := array_append(changes, 'อนุมัติบัญชี'); end if;
   if t.name <> new_name then changes := array_append(changes, ('name ' || t.name || '->' || new_name)); end if;
-  if t.role <> v_role then changes := array_append(changes, ('role ' || t.role || '->' || v_role)); end if;
+  if coalesce(t.pos_name, t.role) <> v_pos then changes := array_append(changes, ('role ' || coalesce(t.pos_name, t.role) || '->' || v_pos || case when v_pos <> v_role then ' (สิทธิ์ ' || v_role || ')' else '' end)); end if;
   if t.team is distinct from v_team then changes := array_append(changes, ('team ' || coalesce(t.team, '') || '->' || coalesce(v_team, ''))); end if;
   if t.sales_type is distinct from v_type then changes := array_append(changes, ('type ' || coalesce(t.sales_type, '-') || '->' || coalesce(v_type, '-'))); end if;
   if new_teams <> cur_teams then changes := array_append(changes, ('ทีมที่ดูได้ ' || coalesce(nullif(array_to_string(cur_teams, ','), ''), '-') || '->' || coalesce(nullif(array_to_string(new_teams, ','), ''), '-'))); end if;
@@ -106,7 +116,7 @@ begin
   select coalesce(array_agg(x), '{}') into removed from unnest(t.modules) x where x <> all (mods);
   if cardinality(added) > 0 then changes := array_append(changes, ('+' || array_to_string(added, ','))); end if;
   if cardinality(removed) > 0 then changes := array_append(changes, ('-' || array_to_string(removed, ','))); end if;
-  update public.profiles set role = v_role, team = v_team, sales_type = v_type, active = v_active, modules = mods, name = new_name, pending = false,
+  update public.profiles set role = v_role, pos_name = nullif(v_pos, v_role), team = v_team, sales_type = v_type, active = v_active, modules = mods, name = new_name, pending = false,
     placeholder = case when v_active then false else placeholder end where id = t.id;
   if new_teams <> cur_teams or v_role not in ('VP', 'AVP') then
     delete from public.team_access where user_id = t.id;

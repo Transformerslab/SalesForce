@@ -233,7 +233,7 @@ declare
   last_team text := ''; last_prod text := ''; last_member text := ''; labels text[]; vals jsonb; tm text; prod_t text; mem_t text; biz_raw text; biz text;
   nums numeric[]; bad boolean; dv numeric; seen_keys text[] := '{}'; arr numeric[]; av numeric; diff numeric; u0 jsonb; tmr public.teams; o jsonb;
   dh record; fh jsonb; cn text; dhist text; co_seen jsonb := '{}'; dup_blocked int := 0;
-  cur_arr numeric[]; cur_val numeric; has_data boolean; ex_found boolean; is_upd boolean; ok_member boolean; prod_list text[] := array['Group EB','CO-OP','IL','Family Club'];
+  cur_arr numeric[]; cur_val numeric; has_data boolean; ex_found boolean; is_upd boolean; ok_member boolean; prod_list text[] := case when v_kind = 'prospect' then public._p_products() else public._bgt_products() end;
 begin
   dup_mode := case when r->>'dupMode' in ('update', 'reject') then r->>'dupMode' else 'skip' end;
   if v_kind not in ('prospect', 'target', 'actual') then
@@ -496,7 +496,7 @@ begin
       biz := case when biz_raw in ('NB', 'NEW', 'NEW BUSINESS') then 'NB' when biz_raw in ('RW', 'RENEW', 'RENEWAL', 'RENEW BUSINESS') then 'RW' end;
       if biz is null then err_total := err_total + 1; errs := public._imp_err(errs, rn, 'Business Type "' || labels[4] || '" ต้องเป็น NB หรือ RW'); continue; end if;
       prod := public._imp_canon(prod_t, prod_list);
-      if prod is null or prod not in ('Group EB', 'IL') then err_total := err_total + 1; errs := public._imp_err(errs, rn, 'Product "' || prod_t || '" ไม่อยู่ในรายการ (Group EB / IL)'); continue; end if;
+      if prod is null then err_total := err_total + 1; errs := public._imp_err(errs, rn, 'Product "' || prod_t || '" ไม่อยู่ในรายการ (' || array_to_string(prod_list, ' / ') || ')'); continue; end if;
       tr := null;
       if tm <> '' then select * into tr from public.teams x where public._imp_team(x.name) = public._imp_team(tm) order by x.ord, x.name limit 1; end if;
       if tm <> '' and tr.name is null then err_total := err_total + 1; errs := public._imp_err(errs, rn, 'ไม่รู้จักทีม "' || tm || '"'); continue; end if;

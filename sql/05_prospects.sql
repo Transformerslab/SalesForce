@@ -50,7 +50,7 @@ end $$;
 
 -- ---------- ค่าคงที่ของ Prospect (ตรงกับ server.cs) ----------
 create or replace function public._p_months() returns text[] language sql immutable as $$ select array['1','2','3','4','5','6','7','8','9','10','11','12','TBA'] $$;
-create or replace function public._p_products() returns text[] language sql immutable as $$ select array['Group EB','CO-OP','IL','Family Club'] $$;
+create or replace function public._p_products() returns text[] language sql stable security definer set search_path = public, pg_temp as $$ select public._m_names('p_product') $$;   -- รวมที่ปิดใช้ (ดีลเดิมยังใช้ได้)
 create or replace function public._p_statuses() returns text[] language sql immutable as $$ select array['New Business','Renew Business'] $$;
 create or replace function public._p_probs() returns numeric[] language sql immutable as $$ select array[0, 0.25, 0.5, 0.75, 1, -1]::numeric[] $$;   -- -1 = Non-active
 create or replace function public._p_lose_reasons() returns text[] language sql immutable as $$ select array['ราคาแพงกว่า','เลือก Broker/เจ้าอื่น','ต่ออายุกับเจ้าเดิมโดยตรง','ลูกค้ายกเลิกโครงการ','เงื่อนไขความคุ้มครองไม่ตรง','อื่นๆ'] $$;
@@ -85,6 +85,8 @@ create table if not exists public.insurers (
   ord   int not null default 0
 );
 
+alter table public.insurers add column if not exists active boolean not null default true;   -- ระยะที่ 9: ปิดใช้ = ไม่ให้เลือกในดีลใหม่ ดีลเดิมยังอยู่
+
 create sequence if not exists public.prospect_seq;
 
 create table if not exists public.prospects (
@@ -102,7 +104,7 @@ create table if not exists public.prospects (
   tel           text not null default '',
   mobile        text not null default '',
   tax_id        text not null default '',
-  products      text not null check (products = any (array['Group EB','CO-OP','IL','Family Club'])),
+  products      text not null,
   status        text not null check (status = any (array['New Business','Renew Business'])),
   sales         text not null,
   owner_id      uuid references public.profiles(id) on delete restrict,
@@ -143,6 +145,7 @@ create index if not exists prospect_history_p_idx on public.prospect_history (pr
 
 -- ระยะที่ 7: ลบดีลแบบกู้คืนได้ (soft delete) -- ดีลที่ลบถูกย้ายมาเก็บที่นี่พร้อมประวัติ Admin กู้คืนได้
 -- เก็บแยกตาราง (ไม่ใช่คอลัมน์ deleted_at) เพื่อให้ทุกหน้าจอ/รายงาน/การนำเข้าที่อ่าน prospects ไม่เห็นดีลที่ลบโดยอัตโนมัติ
+alter table public.prospects drop constraint if exists prospects_products_check;   -- ระยะที่ 9: ค่าที่เลือกได้อยู่ใน master_items
 create table if not exists public.prospects_trash (
   id          text primary key,
   team        text not null,
@@ -413,6 +416,17 @@ returns jsonb language sql stable security definer set search_path = public, pg_
     'hist', 'บันทึกต่อโดยรับทราบว่าบริษัทซ้ำกับรายการที่มีอยู่: ' || coalesce((select string_agg(h.team || ' (' || h.sales || ')', '; ' order by h.rn) from h where h.rn <= 5), ''))
 $$;
 
+-- ตัวเลือกที่ปิดใช้แล้ว (Products / บริษัทประกัน): ดีลเดิมที่ใช้อยู่บันทึกต่อได้ แต่เลือกใหม่ไม่ได้ (ระยะที่ 9)
+create or replace function public._p_active_check(r public.prospects, old public.prospects) returns void language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare x text;
+begin
+  if not public._m_ok('p_product', r.products, old.products) then perform public._fail('PT400', 'Products "' || r.products || '" ปิดใช้งานแล้ว — เลือกรายการอื่น'); end if;
+  select i.name into x from public.insurers i
+    where not i.active and (i.name = r.insurer or i.name = any (r.insurer_quot))
+      and i.name is distinct from old.insurer and i.name <> all (coalesce(old.insurer_quot, '{}')) order by i.ord, i.name limit 1;
+  if found then perform public._fail('PT400', 'บริษัทประกัน "' || x || '" ปิดใช้งานแล้ว — เลือกบริษัทอื่น'); end if;
+end $$;
+
 -- ล็อกการเขียน prospects ทั้งตาราง (กันสองทีมบันทึกบริษัทเดียวกันพร้อมกันจนหลุดกฎบล็อกซ้ำ) -- ปลดเองเมื่อจบธุรกรรม
 create or replace function public._p_lock() returns void language sql as $$ select pg_advisory_xact_lock(7261002) $$;
 
@@ -428,8 +442,9 @@ begin
                      where t.active and t.name = any (public._scope_teams(u))
                        and (t.name <> 'AE' or exists (select 1 from public.prospects p where p.team = t.name))), '[]'::jsonb)   -- ทีม AE ไม่ขาย Prospect (GroupOf ในระบบเดิม)
       else jsonb_build_array(u.team) end,
-    'months', to_jsonb(public._p_months()), 'products', to_jsonb(public._p_products()), 'statuses', to_jsonb(public._p_statuses()),
-    'insurers', coalesce((select jsonb_agg(name order by ord, name) from public.insurers), '[]'::jsonb),
+    'months', to_jsonb(public._p_months()), 'products', to_jsonb(public._m_names('p_product', true)), 'productsAll', to_jsonb(public._p_products()), 'statuses', to_jsonb(public._p_statuses()),
+    'insurers', coalesce((select jsonb_agg(name order by ord, name) from public.insurers where active), '[]'::jsonb),
+    'insurersAll', coalesce((select jsonb_agg(name order by ord, name) from public.insurers), '[]'::jsonb),
     'probabilities', (select jsonb_agg(jsonb_build_object('value', v, 'label', public._plabel(v), 'stage', public._stage(v)) order by o) from unnest(public._p_probs()) with ordinality a(v, o)),
     'loseReasons', to_jsonb(public._p_lose_reasons()), 'pauseReasons', to_jsonb(public._p_pause_reasons()),
     'sales', coalesce((select jsonb_agg(jsonb_build_object('name', x.name, 'team', x.team) order by x.name)
@@ -572,6 +587,7 @@ begin
     return public._deny(403, 'ทีมหรือ Sales ไม่ถูกต้อง/ไม่มีสิทธิ์');
   end if;
   r := public._p_parse(b);
+  perform public._p_active_check(r, null);
   d := public._dup_check(u, public._jstr(b, 'company'), public._jstr(b, 'companyEn'), public._jstr(b, 'taxId'), null, v_team);
   if (d->>'block')::boolean then
     perform public._log(u.username, 'CREATE_PROSPECT', '-', 'DUP_BLOCKED', d->>'ids');
@@ -623,6 +639,7 @@ begin
     v_owner := o.id;
   end if;
   r := public._p_parse(b);
+  perform public._p_active_check(r, old);
   -- ดีลที่ปิดแล้วของคนที่ถูกลบออกจากระบบ: จะเปิดใหม่ต้องมีผู้รับผิดชอบที่ยังใช้งานอยู่
   if v_owner = old.owner_id and public._tracked(r.probability) and exists (select 1 from public.profiles z where z.id = v_owner and z.deleted_at is not null) then
     o := public._owner_for(v_team, v_sales);

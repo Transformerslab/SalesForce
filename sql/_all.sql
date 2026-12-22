@@ -9,8 +9,8 @@ create extension if not exists pgcrypto with schema extensions;
 create table if not exists public.teams (
   id        text primary key,
   name      text not null unique,
-  division  text not null default 'TS' check (division in ('TS','AC')),
-  product   text not null default 'Group EB' check (product in ('Group EB','IL')),
+  division  text not null default 'TS',         -- ค่าที่เลือกได้อยู่ใน master_items (ระยะที่ 9)
+  product   text not null default 'Group EB',
   active    boolean not null default true,
   ord       int not null default 0
 );
@@ -55,7 +55,7 @@ alter table public.profiles add column if not exists deleted_at timestamptz;   -
 alter table public.profiles alter column role set default 'Sale Rep.';
 alter table public.profiles drop constraint if exists profiles_id_fkey;
 alter table public.profiles drop constraint if exists profiles_sales_type_check;
-alter table public.profiles add constraint profiles_sales_type_check check (sales_type in ('AE', 'Sale'));
+-- ค่า Type ที่เลือกได้อยู่ใน master_items (ระยะที่ 9)
 -- ชื่อที่แสดงห้ามซ้ำเฉพาะบัญชีที่ยังอยู่
 drop index if exists public.profiles_name_ci_uq;
 create unique index if not exists profiles_name_live_uq on public.profiles (lower(name)) where deleted_at is null;
@@ -83,6 +83,25 @@ update public.profiles set role = case role when 'CEO' then 'VP' when 'Senior Ma
   where role in ('CEO', 'Senior Manager', 'Manager', 'Member');
 alter table public.profiles add constraint profiles_role_check check (role in ('Admin', 'VP', 'AVP', 'M', 'AM', 'Sale Rep.'));
 
+-- ระยะที่ 9: รายการตัวเลือกที่ Admin เพิ่ม/ปิด/เรียงลำดับเองได้ (หน้า จัดการสิทธิ์ > ข้อมูลตัวเลือก)
+-- kind: division = Division ของทีม / bgt_product = Product ของทีมและ Budget / p_product = Products ของ Prospect / type = Type ของผู้ใช้ / position = ตำแหน่ง
+-- (บริษัทประกันอยู่ในตาราง insurers)
+-- ตำแหน่ง: base = ระดับสิทธิ์ที่ใช้ตรวจจริง (VP / AVP / M / AM / Sale Rep.) -- แถวที่ name = base คือตำแหน่งหลักของระบบ ปิดหรือลบไม่ได้
+create table if not exists public.master_items (
+  kind    text not null check (kind in ('division', 'bgt_product', 'p_product', 'type', 'position')),
+  name    text not null,
+  base    text,
+  active  boolean not null default true,
+  ord     int not null default 0,
+  primary key (kind, name),
+  constraint master_items_base check ((kind = 'position') = (base is not null) and (base is null or base in ('VP', 'AVP', 'M', 'AM', 'Sale Rep.')))
+);
+create unique index if not exists master_items_norm on public.master_items (kind, upper(regexp_replace(name, '\s', '', 'g')));
+alter table public.teams drop constraint if exists teams_division_check;
+alter table public.teams drop constraint if exists teams_product_check;
+-- ชื่อตำแหน่งที่ Admin ตั้งเพิ่ม (ว่าง = ใช้ชื่อเดียวกับ role) -- สิทธิ์ทั้งหมดยังตรวจจาก role เท่านั้น
+alter table public.profiles add column if not exists pos_name text;
+
 -- ระยะที่ 7: audit แสดงข้อมูลก่อน/หลังแก้ไข
 alter table public.audit_log add column if not exists before jsonb;
 alter table public.audit_log add column if not exists after jsonb;
@@ -92,8 +111,9 @@ alter table public.profiles  enable row level security;
 alter table public.ui_config enable row level security;
 alter table public.audit_log enable row level security;
 alter table public.team_access enable row level security;
+alter table public.master_items enable row level security;
 -- ไม่สร้าง policy ใดๆ = ผู้ใช้ที่เข้าผ่าน API (anon/authenticated) อ่าน/เขียนตารางตรงๆ ไม่ได้เลย
-revoke all on public.teams, public.profiles, public.ui_config, public.audit_log, public.team_access from anon, authenticated;
+revoke all on public.teams, public.profiles, public.ui_config, public.audit_log, public.team_access, public.master_items from anon, authenticated;
 revoke all on sequence public.audit_log_id_seq from anon, authenticated;
 
 
@@ -139,6 +159,16 @@ end $$;
 
 create or replace function public._has(u public.profiles, m text) returns boolean language sql immutable as $$
   select m = any(u.modules)
+$$;
+
+-- ---------- รายการตัวเลือก (ระยะที่ 9) ----------
+-- ชื่อทั้งหมดของรายการหนึ่งตามลำดับ (p_active = เฉพาะที่เปิดใช้)
+create or replace function public._m_names(p_kind text, p_active boolean default false) returns text[] language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce(array_agg(name order by ord, name), '{}') from public.master_items where kind = p_kind and (active or not p_active)
+$$;
+-- เลือกค่านี้ได้ไหม: ต้องเปิดใช้อยู่ หรือเป็นค่าเดิมของรายการที่กำลังแก้
+create or replace function public._m_ok(p_kind text, p_name text, p_old text default null) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select p_name is not null and (p_name is not distinct from p_old or exists (select 1 from public.master_items where kind = p_kind and name = p_name and active))
 $$;
 
 -- ---------- ขอบเขตตามตำแหน่ง (ระยะที่ 8) ----------
@@ -264,7 +294,7 @@ drop trigger if exists on_auth_user_deleted on auth.users;
 create trigger on_auth_user_deleted after delete on auth.users for each row execute function public._on_auth_user_deleted();
 
 create or replace function public._me_view(u public.profiles) returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
-  select jsonb_build_object('id', u.username, 'name', u.name, 'role', u.role, 'team', u.team, 'type', u.sales_type, 'modules', to_jsonb(u.modules),
+  select jsonb_build_object('id', u.username, 'name', u.name, 'role', u.role, 'position', coalesce(u.pos_name, u.role), 'team', u.team, 'type', u.sales_type, 'modules', to_jsonb(u.modules),
     'scopeTeams', to_jsonb(public._scope_teams(u)), 'seesAll', public._sees_all(u),
     'mustChange', u.must_change,
     'pending', case when 'admin' = any(u.modules) then (select count(*) from public.profiles where pending) else 0 end)
@@ -319,7 +349,7 @@ create or replace function public._active_teams() returns text[] language sql st
 $$;
 
 create or replace function public._uview(x public.profiles) returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
-  select jsonb_build_object('id', x.username, 'name', x.name, 'role', x.role, 'team', x.team, 'type', x.sales_type, 'modules', to_jsonb(x.modules),
+  select jsonb_build_object('id', x.username, 'name', x.name, 'role', x.role, 'position', coalesce(x.pos_name, x.role), 'team', x.team, 'type', x.sales_type, 'modules', to_jsonb(x.modules),
     'viewTeams', case when x.role in ('VP', 'AVP') then to_jsonb(public._scope_teams(x)) else '[]'::jsonb end,
     'active', x.active, 'pending', x.pending, 'registered', true, 'mustChange', x.must_change,
     'createdAt', to_char(x.created_at at time zone 'Asia/Bangkok', 'YYYY-MM-DD HH24:MI:SS'), 'placeholder', x.placeholder,
@@ -335,8 +365,13 @@ begin
     'users', coalesce((select jsonb_agg(public._uview(p) order by p.pending desc, p.username) from public.profiles p where p.deleted_at is null), '[]'::jsonb),
     'allModules', jsonb_build_array('budget', 'prospect', 'admin'),
     -- ตำแหน่งระดับสูง (Admin / VP / AVP) ตั้งได้เฉพาะ Admin
-    'roles', case when u.role = 'Admin' then jsonb_build_array('Admin', 'VP', 'AVP', 'M', 'AM', 'Sale Rep.') else jsonb_build_array('M', 'AM', 'Sale Rep.') end,
-    'types', jsonb_build_array('AE', 'Sale'), 'grantTeams', to_jsonb(coalesce((select array_agg(name order by ord, name) from public.teams), '{}')),
+    -- base = ระดับสิทธิ์ของตำแหน่งนั้น (ตำแหน่งที่ Admin ตั้งเพิ่มใช้สิทธิ์เดียวกับ base)
+    'positions', case when u.role = 'Admin' then '[{"name":"Admin","base":"Admin"}]'::jsonb else '[]'::jsonb end
+      || coalesce((select jsonb_agg(jsonb_build_object('name', m.name, 'base', m.base) order by m.ord, m.name) from public.master_items m
+                   where m.kind = 'position' and m.active and (u.role = 'Admin' or not public._senior_role(m.base))), '[]'::jsonb),
+    'roles', to_jsonb(case when u.role = 'Admin' then array['Admin'] else '{}'::text[] end || array(select m.name from public.master_items m
+                   where m.kind = 'position' and m.active and (u.role = 'Admin' or not public._senior_role(m.base)) order by m.ord, m.name)),
+    'types', to_jsonb(public._m_names('type', true)), 'grantTeams', to_jsonb(coalesce((select array_agg(name order by ord, name) from public.teams), '{}')),
     'isAdmin', u.role = 'Admin',
     'teams', to_jsonb(public._active_teams()));
 end $$;
@@ -345,7 +380,7 @@ create or replace function public.api_admin_update_user(p_id text, b jsonb)
 returns jsonb language plpgsql security definer set search_path = public, extensions, auth, pg_temp as $$
 declare
   u public.profiles; t public.profiles; mods text[]; m text; v_role text; v_team text; v_active boolean; new_name text; od int;
-  changes text[] := '{}'; added text[]; removed text[]; v_type text; cur_teams text[]; new_teams text[]; snap jsonb;
+  changes text[] := '{}'; added text[]; removed text[]; v_type text; v_pos text; cur_teams text[]; new_teams text[]; snap jsonb;
 begin
   u := public._me();
   if not public._module_ok(u, 'admin') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
@@ -356,7 +391,10 @@ begin
   foreach m in array mods loop
     if m <> all (array['budget','prospect','admin']) then perform public._fail('PT400', 'โมดูลไม่ถูกต้อง'); end if;
   end loop;
-  v_role := b->>'role';
+  -- ส่งชื่อตำแหน่งมา: ตำแหน่งหลักใช้ชื่อเดียวกับระดับสิทธิ์ / ตำแหน่งที่ Admin ตั้งเพิ่มแปลงเป็นระดับสิทธิ์ (base)
+  v_pos := b->>'role';
+  select m.base into v_role from public.master_items m where m.kind = 'position' and m.name = v_pos and (m.active or m.name = coalesce(t.pos_name, t.role));
+  if not found then v_role := v_pos; end if;
   if v_role is null or v_role <> all (array['Admin','VP','AVP','M','AM','Sale Rep.']) then perform public._fail('PT400', 'Role ไม่ถูกต้อง'); end if;
   v_active := coalesce((b->>'active')::boolean, false);
   -- เฉพาะ Admin: ตั้ง/แก้บัญชีระดับสูง (Admin, VP, AVP) และให้/ถอนสิทธิ์ admin (กันผู้มีสิทธิ์ admin คนอื่นยึดระบบ)
@@ -366,9 +404,11 @@ begin
   end if;
   v_team := case when public._teamless(v_role) then null else nullif(b->>'team', '') end;
   if not public._teamless(v_role) and (v_team is null or v_team <> all (public._active_teams())) then perform public._fail('PT400', 'Team ไม่ถูกต้อง'); end if;
-  -- Type (AE/Sale) เป็นป้ายบอกประเภท ไม่มีผลต่อสิทธิ์ -- บังคับเฉพาะตำแหน่งที่สังกัดทีม
+  -- Type เป็นป้ายบอกประเภท ไม่มีผลต่อสิทธิ์ -- บังคับเฉพาะตำแหน่งที่สังกัดทีม
   v_type := case when public._teamless(v_role) then null else coalesce(nullif(b->>'type', ''), t.sales_type) end;
-  if not public._teamless(v_role) and ((v_type is null and v_active) or v_type not in ('AE', 'Sale')) then perform public._fail('PT400', 'กรุณาเลือก Type (AE หรือ Sale)'); end if;
+  if not public._teamless(v_role) and ((v_type is null and v_active) or (v_type is not null and not public._m_ok('type', v_type, t.sales_type))) then
+    perform public._fail('PT400', 'กรุณาเลือก Type (' || array_to_string(public._m_names('type', true), ' หรือ ') || ')');
+  end if;
   -- ทีมที่ VP/AVP ดูได้ (เฉพาะ Admin เปลี่ยนได้) -- ไม่ส่ง viewTeams มา = คงเดิม
   cur_teams := case when t.role in ('VP', 'AVP') then public._scope_teams(t) else '{}'::text[] end;
   new_teams := case when v_role not in ('VP', 'AVP') then '{}'::text[]
@@ -393,7 +433,7 @@ begin
   -- ตำแหน่งที่ไม่สังกัดทีมถือดีลไม่ได้ (ผู้รับผิดชอบดีลต้องเป็น M / AM / Sale Rep. ของทีม)
   if public._teamless(v_role) and not public._teamless(t.role) and od > 0 then
     perform public._log(u.username, 'ADMIN_USER', p_id, 'DENIED(open deals)', 'role ' || t.role || '->' || v_role || ': ดีลเปิด ' || od);
-    return public._deny(409, 'เปลี่ยนเป็น ' || v_role || ' ไม่ได้: ยังมีดีลที่เปิดอยู่ ' || od || ' รายการ — โอนดีลให้คนอื่นก่อน (ปุ่ม "โอนดีลทั้งหมดให้…")');
+    return public._deny(409, 'เปลี่ยนเป็น ' || v_pos || ' ไม่ได้: ยังมีดีลที่เปิดอยู่ ' || od || ' รายการ — โอนดีลให้คนอื่นก่อน (ปุ่ม "โอนดีลทั้งหมดให้…")');
   end if;
   if t.active and not v_active and od > 0 then
     perform public._log(u.username, 'ADMIN_USER', p_id, 'DENIED(open deals)', 'ปิดบัญชีไม่ได้: ดีลเปิด ' || od);
@@ -405,13 +445,13 @@ begin
     perform public._check_display_name(new_name, 'ชื่อที่แสดงไม่ถูกต้อง (2–80 ตัวอักษร)');
     if exists (select 1 from public.profiles x where x.id <> t.id and lower(x.name) = lower(new_name) and x.deleted_at is null) then perform public._fail('PT409', 'ชื่อที่แสดงซ้ำกับผู้ใช้อื่น'); end if;
   end if;
-  if t.id = u.id and (not v_active or v_role <> t.role or not ('admin' = any(mods))) then
+  if t.id = u.id and (not v_active or v_pos <> coalesce(t.pos_name, t.role) or not ('admin' = any(mods))) then
     perform public._log(u.username, 'ADMIN_USER', p_id, 'DENIED(self-lockout)');
     return public._deny(403, 'แก้สิทธิ์ admin/Role/สถานะของตัวเองไม่ได้ (กันล็อกตัวเองออก)');
   end if;
   if t.pending then changes := array_append(changes, 'อนุมัติบัญชี'); end if;
   if t.name <> new_name then changes := array_append(changes, ('name ' || t.name || '->' || new_name)); end if;
-  if t.role <> v_role then changes := array_append(changes, ('role ' || t.role || '->' || v_role)); end if;
+  if coalesce(t.pos_name, t.role) <> v_pos then changes := array_append(changes, ('role ' || coalesce(t.pos_name, t.role) || '->' || v_pos || case when v_pos <> v_role then ' (สิทธิ์ ' || v_role || ')' else '' end)); end if;
   if t.team is distinct from v_team then changes := array_append(changes, ('team ' || coalesce(t.team, '') || '->' || coalesce(v_team, ''))); end if;
   if t.sales_type is distinct from v_type then changes := array_append(changes, ('type ' || coalesce(t.sales_type, '-') || '->' || coalesce(v_type, '-'))); end if;
   if new_teams <> cur_teams then changes := array_append(changes, ('ทีมที่ดูได้ ' || coalesce(nullif(array_to_string(cur_teams, ','), ''), '-') || '->' || coalesce(nullif(array_to_string(new_teams, ','), ''), '-'))); end if;
@@ -420,7 +460,7 @@ begin
   select coalesce(array_agg(x), '{}') into removed from unnest(t.modules) x where x <> all (mods);
   if cardinality(added) > 0 then changes := array_append(changes, ('+' || array_to_string(added, ','))); end if;
   if cardinality(removed) > 0 then changes := array_append(changes, ('-' || array_to_string(removed, ','))); end if;
-  update public.profiles set role = v_role, team = v_team, sales_type = v_type, active = v_active, modules = mods, name = new_name, pending = false,
+  update public.profiles set role = v_role, pos_name = nullif(v_pos, v_role), team = v_team, sales_type = v_type, active = v_active, modules = mods, name = new_name, pending = false,
     placeholder = case when v_active then false else placeholder end where id = t.id;
   if new_teams <> cur_teams or v_role not in ('VP', 'AVP') then
     delete from public.team_access where user_id = t.id;
@@ -512,7 +552,7 @@ begin
   u := public._me();
   if not public._module_ok(u, 'admin') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
   return jsonb_build_object(
-    'divisions', jsonb_build_array('TS', 'AC'), 'products', jsonb_build_array('Group EB', 'IL'),
+    'divisions', to_jsonb(public._m_names('division', true)), 'products', to_jsonb(public._m_names('bgt_product', true)),
     'month', to_char(now() at time zone 'Asia/Bangkok', 'YYYY-MM'),
     'teams', coalesce((select jsonb_agg(jsonb_build_object(
         'id', t.id, 'name', t.name, 'division', t.division, 'product', t.product, 'active', t.active, 'order', t.ord,
@@ -532,8 +572,8 @@ begin
   if not public._module_ok(u, 'admin') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
   err := public._valid_team_name(b->>'name');
   if err is not null then perform public._fail('PT400', err); end if;
-  v_name := btrim(b->>'name'); v_div := coalesce(b->>'division', 'TS'); v_prod := coalesce(b->>'product', 'Group EB');
-  if v_div <> all (array['TS','AC']) or v_prod <> all (array['Group EB','IL']) then perform public._fail('PT400', 'Division/Product ไม่ถูกต้อง'); end if;
+  v_name := btrim(b->>'name'); v_div := coalesce(b->>'division', (public._m_names('division', true))[1]); v_prod := coalesce(b->>'product', (public._m_names('bgt_product', true))[1]);
+  if not public._m_ok('division', v_div) or not public._m_ok('bgt_product', v_prod) then perform public._fail('PT400', 'Division/Product ไม่ถูกต้อง'); end if;
   select name into dup from public.teams where upper(regexp_replace(name, '\s', '', 'g')) = upper(regexp_replace(v_name, '\s', '', 'g'));
   if dup is not null then
     perform public._log(u.username, 'TEAM_CREATE', v_name, 'DENIED(duplicate)');
@@ -565,7 +605,7 @@ begin
   end if;
   v_div := coalesce(b->>'division', t.division); v_prod := coalesce(b->>'product', t.product);
   v_active := coalesce((b->>'active')::boolean, t.active);
-  if v_div <> all (array['TS','AC']) or v_prod <> all (array['Group EB','IL']) then perform public._fail('PT400', 'Division/Product ไม่ถูกต้อง'); end if;
+  if not public._m_ok('division', v_div, t.division) or not public._m_ok('bgt_product', v_prod, t.product) then perform public._fail('PT400', 'Division/Product ไม่ถูกต้อง'); end if;
   if t.active and not v_active then
     select count(*) into mem from public.profiles where team = t.name and not pending and active;
     od := public._team_open_deals(t.name);
@@ -757,7 +797,7 @@ end $$;
 
 -- ---------- ค่าคงที่ของ Prospect (ตรงกับ server.cs) ----------
 create or replace function public._p_months() returns text[] language sql immutable as $$ select array['1','2','3','4','5','6','7','8','9','10','11','12','TBA'] $$;
-create or replace function public._p_products() returns text[] language sql immutable as $$ select array['Group EB','CO-OP','IL','Family Club'] $$;
+create or replace function public._p_products() returns text[] language sql stable security definer set search_path = public, pg_temp as $$ select public._m_names('p_product') $$;   -- รวมที่ปิดใช้ (ดีลเดิมยังใช้ได้)
 create or replace function public._p_statuses() returns text[] language sql immutable as $$ select array['New Business','Renew Business'] $$;
 create or replace function public._p_probs() returns numeric[] language sql immutable as $$ select array[0, 0.25, 0.5, 0.75, 1, -1]::numeric[] $$;   -- -1 = Non-active
 create or replace function public._p_lose_reasons() returns text[] language sql immutable as $$ select array['ราคาแพงกว่า','เลือก Broker/เจ้าอื่น','ต่ออายุกับเจ้าเดิมโดยตรง','ลูกค้ายกเลิกโครงการ','เงื่อนไขความคุ้มครองไม่ตรง','อื่นๆ'] $$;
@@ -792,6 +832,8 @@ create table if not exists public.insurers (
   ord   int not null default 0
 );
 
+alter table public.insurers add column if not exists active boolean not null default true;   -- ระยะที่ 9: ปิดใช้ = ไม่ให้เลือกในดีลใหม่ ดีลเดิมยังอยู่
+
 create sequence if not exists public.prospect_seq;
 
 create table if not exists public.prospects (
@@ -809,7 +851,7 @@ create table if not exists public.prospects (
   tel           text not null default '',
   mobile        text not null default '',
   tax_id        text not null default '',
-  products      text not null check (products = any (array['Group EB','CO-OP','IL','Family Club'])),
+  products      text not null,
   status        text not null check (status = any (array['New Business','Renew Business'])),
   sales         text not null,
   owner_id      uuid references public.profiles(id) on delete restrict,
@@ -850,6 +892,7 @@ create index if not exists prospect_history_p_idx on public.prospect_history (pr
 
 -- ระยะที่ 7: ลบดีลแบบกู้คืนได้ (soft delete) -- ดีลที่ลบถูกย้ายมาเก็บที่นี่พร้อมประวัติ Admin กู้คืนได้
 -- เก็บแยกตาราง (ไม่ใช่คอลัมน์ deleted_at) เพื่อให้ทุกหน้าจอ/รายงาน/การนำเข้าที่อ่าน prospects ไม่เห็นดีลที่ลบโดยอัตโนมัติ
+alter table public.prospects drop constraint if exists prospects_products_check;   -- ระยะที่ 9: ค่าที่เลือกได้อยู่ใน master_items
 create table if not exists public.prospects_trash (
   id          text primary key,
   team        text not null,
@@ -1120,6 +1163,17 @@ returns jsonb language sql stable security definer set search_path = public, pg_
     'hist', 'บันทึกต่อโดยรับทราบว่าบริษัทซ้ำกับรายการที่มีอยู่: ' || coalesce((select string_agg(h.team || ' (' || h.sales || ')', '; ' order by h.rn) from h where h.rn <= 5), ''))
 $$;
 
+-- ตัวเลือกที่ปิดใช้แล้ว (Products / บริษัทประกัน): ดีลเดิมที่ใช้อยู่บันทึกต่อได้ แต่เลือกใหม่ไม่ได้ (ระยะที่ 9)
+create or replace function public._p_active_check(r public.prospects, old public.prospects) returns void language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare x text;
+begin
+  if not public._m_ok('p_product', r.products, old.products) then perform public._fail('PT400', 'Products "' || r.products || '" ปิดใช้งานแล้ว — เลือกรายการอื่น'); end if;
+  select i.name into x from public.insurers i
+    where not i.active and (i.name = r.insurer or i.name = any (r.insurer_quot))
+      and i.name is distinct from old.insurer and i.name <> all (coalesce(old.insurer_quot, '{}')) order by i.ord, i.name limit 1;
+  if found then perform public._fail('PT400', 'บริษัทประกัน "' || x || '" ปิดใช้งานแล้ว — เลือกบริษัทอื่น'); end if;
+end $$;
+
 -- ล็อกการเขียน prospects ทั้งตาราง (กันสองทีมบันทึกบริษัทเดียวกันพร้อมกันจนหลุดกฎบล็อกซ้ำ) -- ปลดเองเมื่อจบธุรกรรม
 create or replace function public._p_lock() returns void language sql as $$ select pg_advisory_xact_lock(7261002) $$;
 
@@ -1135,8 +1189,9 @@ begin
                      where t.active and t.name = any (public._scope_teams(u))
                        and (t.name <> 'AE' or exists (select 1 from public.prospects p where p.team = t.name))), '[]'::jsonb)   -- ทีม AE ไม่ขาย Prospect (GroupOf ในระบบเดิม)
       else jsonb_build_array(u.team) end,
-    'months', to_jsonb(public._p_months()), 'products', to_jsonb(public._p_products()), 'statuses', to_jsonb(public._p_statuses()),
-    'insurers', coalesce((select jsonb_agg(name order by ord, name) from public.insurers), '[]'::jsonb),
+    'months', to_jsonb(public._p_months()), 'products', to_jsonb(public._m_names('p_product', true)), 'productsAll', to_jsonb(public._p_products()), 'statuses', to_jsonb(public._p_statuses()),
+    'insurers', coalesce((select jsonb_agg(name order by ord, name) from public.insurers where active), '[]'::jsonb),
+    'insurersAll', coalesce((select jsonb_agg(name order by ord, name) from public.insurers), '[]'::jsonb),
     'probabilities', (select jsonb_agg(jsonb_build_object('value', v, 'label', public._plabel(v), 'stage', public._stage(v)) order by o) from unnest(public._p_probs()) with ordinality a(v, o)),
     'loseReasons', to_jsonb(public._p_lose_reasons()), 'pauseReasons', to_jsonb(public._p_pause_reasons()),
     'sales', coalesce((select jsonb_agg(jsonb_build_object('name', x.name, 'team', x.team) order by x.name)
@@ -1279,6 +1334,7 @@ begin
     return public._deny(403, 'ทีมหรือ Sales ไม่ถูกต้อง/ไม่มีสิทธิ์');
   end if;
   r := public._p_parse(b);
+  perform public._p_active_check(r, null);
   d := public._dup_check(u, public._jstr(b, 'company'), public._jstr(b, 'companyEn'), public._jstr(b, 'taxId'), null, v_team);
   if (d->>'block')::boolean then
     perform public._log(u.username, 'CREATE_PROSPECT', '-', 'DUP_BLOCKED', d->>'ids');
@@ -1330,6 +1386,7 @@ begin
     v_owner := o.id;
   end if;
   r := public._p_parse(b);
+  perform public._p_active_check(r, old);
   -- ดีลที่ปิดแล้วของคนที่ถูกลบออกจากระบบ: จะเปิดใหม่ต้องมีผู้รับผิดชอบที่ยังใช้งานอยู่
   if v_owner = old.owner_id and public._tracked(r.probability) and exists (select 1 from public.profiles z where z.id = v_owner and z.deleted_at is not null) then
     o := public._owner_for(v_team, v_sales);
@@ -1528,9 +1585,10 @@ end $$;
 -- การปัดเศษ: ระบบเดิมใช้ R2 = Math.Round(v, 2, MidpointRounding.AwayFromZero) ซึ่งตรงกับ round() ของ Postgres
 
 -- ---------- ค่าคงที่ ----------
-create or replace function public._bgt_products() returns text[] language sql immutable as $$ select array['Group EB', 'IL'] $$;
+-- Product / Division มาจาก master_items (ระยะที่ 9) รวมรายการที่ปิดใช้ เพื่อให้ยอดเดิมยังอยู่ในรายงาน
+create or replace function public._bgt_products() returns text[] language sql stable security definer set search_path = public, pg_temp as $$ select public._m_names('bgt_product') $$;
 create or replace function public._bgt_biz() returns text[] language sql immutable as $$ select array['NB', 'RW'] $$;
-create or replace function public._bgt_divisions() returns text[] language sql immutable as $$ select array['TS', 'AC'] $$;
+create or replace function public._bgt_divisions() returns text[] language sql stable security definer set search_path = public, pg_temp as $$ select public._m_names('division') $$;
 
 -- ---------- ตาราง ----------
 create sequence if not exists public.budget_target_seq;
@@ -1542,7 +1600,7 @@ create table if not exists public.budget_targets (
   id          text primary key,
   year        int  not null check (year between 2024 and 2040),
   team        text not null references public.teams(name) on update cascade on delete restrict,
-  product     text not null check (product in ('Group EB', 'IL')),
+  product     text not null,
   biz         text not null check (biz in ('NB', 'RW')),
   prem        numeric[] not null check (cardinality(prem) = 12),
   comm        numeric[] not null check (cardinality(comm) = 12),
@@ -1551,6 +1609,7 @@ create table if not exists public.budget_targets (
   created_at  timestamptz not null default now(),
   unique (year, team, product, biz)
 );
+alter table public.budget_targets drop constraint if exists budget_targets_product_check;
 create index if not exists budget_targets_team_idx on public.budget_targets(team);
 
 -- ยอดจริง: 1 แถว = ปี × เดือน × ทีม × สมาชิก × Product × NB/RW (ช่องว่าง = null ต่างจาก 0)
@@ -1816,7 +1875,7 @@ begin
     'month', coalesce((select max(month) from public.budget_actuals where year = y), 1),
     'years', (select jsonb_agg(x order by x) from (select year x from public.budget_targets union select year from public.budget_actuals
                                                   union select unnest(array[y - 1, y, y + 1])) s where public._bgt_year_ok(x)),
-    'divisions', to_jsonb(public._bgt_divisions()), 'products', to_jsonb(public._bgt_products()), 'bizTypes', to_jsonb(public._bgt_biz()),
+    'divisions', to_jsonb(public._bgt_divisions()), 'products', to_jsonb(public._bgt_products()), 'productsActive', to_jsonb(public._m_names('bgt_product', true)), 'bizTypes', to_jsonb(public._bgt_biz()),
     'teams', coalesce((select jsonb_agg(jsonb_build_object('team', v.t, 'division', tm.division, 'product', tm.product) order by v.o)
                        from unnest(public._bgt_view_teams(u)) with ordinality v(t, o) left join public.teams tm on tm.name = v.t), '[]'::jsonb),
     'manageTeams', coalesce((select jsonb_agg(v.t order by v.o) from unnest(public._bgt_teams()) with ordinality v(t, o) where public._bgt_can_manage(u, v.t)), '[]'::jsonb),
@@ -1880,6 +1939,7 @@ begin
         select * into old from public.budget_targets where id = v_id and year = y;
         if not found then perform public._fail('PT404', 'ไม่พบแถวเป้าที่ต้องการแก้ (อาจถูกลบแล้ว) กรุณารีเฟรช'); end if;
       end if;
+      if old.id is null and not public._m_ok('bgt_product', v_prod) then perform public._fail('PT400', 'Product "' || v_prod || '" ปิดใช้งานแล้ว เพิ่มแถวเป้าใหม่ไม่ได้'); end if;
       if old.id is null and exists (select 1 from public.budget_targets x where x.year = y and x.team = v_team and x.product = v_prod and x.biz = v_biz) then
         perform public._fail('PT409', 'มีแถว ' || v_team || ' (' || v_prod || '/' || v_biz || ') อยู่แล้ว กรุณารีเฟรช');
       end if;
@@ -2139,13 +2199,23 @@ begin
     'prevActual', prev, 'yoy', yoy);
 end $$;
 
+-- คอลัมน์/แถวของ Executive Summary: รายการที่ปิดใช้แสดงเฉพาะเมื่อยังมีเป้าอยู่ (ยอดรวมจึงตรงกับผลบวกเสมอ)
+create or replace function public._bgt_exec_divs(p_year int) returns text[] language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce(array_agg(m.name order by m.ord, m.name), '{}') from public.master_items m where m.kind = 'division'
+    and (m.active or exists (select 1 from public.budget_targets l join public.teams t on t.name = l.team where l.year = p_year and t.division = m.name))
+$$;
+create or replace function public._bgt_exec_prods(p_year int) returns text[] language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce(array_agg(m.name order by m.ord, m.name), '{}') from public.master_items m where m.kind = 'bgt_product'
+    and (m.active or exists (select 1 from public.budget_targets l where l.year in (p_year, p_year - 1) and l.product = m.name))
+$$;
+
 create or replace function public._bgt_exec_row(p_year int, p_label text, p_biz text, p_product text, p_prem boolean, p_grand numeric) returns jsonb
 language sql stable security definer set search_path = public, pg_temp as $$
   with per as (
     select d.o, coalesce((select sum(public._arr_sum(case when p_prem then l.prem else l.comm end))
                           from public.budget_targets l join public.teams t on t.name = l.team
                           where l.year = p_year and t.division = d.dv and (p_biz = '' or l.biz = p_biz) and (p_product = '' or l.product = p_product)), 0) v
-    from unnest(public._bgt_divisions()) with ordinality d(dv, o)),
+    from unnest(public._bgt_exec_divs(p_year)) with ordinality d(dv, o)),
   tot as (select coalesce(sum(v), 0) s from per),
   pv as (select case when exists (select 1 from public.budget_targets where year = p_year - 1)
                      then coalesce((select sum(public._arr_sum(case when p_prem then l.prem else l.comm end)) from public.budget_targets l
@@ -2160,10 +2230,10 @@ create or replace function public._bgt_exec(p_year int) returns jsonb language p
 declare gp numeric; gc numeric; prods jsonb := '[]'::jsonb; p text;
 begin
   select coalesce(sum(public._arr_sum(prem)), 0), coalesce(sum(public._arr_sum(comm)), 0) into gp, gc from public.budget_targets where year = p_year;
-  foreach p in array public._bgt_products() loop
+  foreach p in array public._bgt_exec_prods(p_year) loop
     prods := prods || jsonb_build_array(public._bgt_exec_row(p_year, p || ' — Premium', '', p, true, gp), public._bgt_exec_row(p_year, p || ' — Commission', '', p, false, gc));
   end loop;
-  return jsonb_build_object('divisions', to_jsonb(public._bgt_divisions()),
+  return jsonb_build_object('divisions', to_jsonb(public._bgt_exec_divs(p_year)),
     'nbrw', jsonb_build_array(
       public._bgt_exec_row(p_year, 'Premium — NB', 'NB', '', true, gp), public._bgt_exec_row(p_year, 'Premium — RW', 'RW', '', true, gp),
       public._bgt_exec_row(p_year, 'Premium — Total', '', '', true, gp),
@@ -2228,16 +2298,16 @@ begin
   -- รวมยอดตามผู้ดูแล (VP / AVP): แต่ละแถว = ผลรวมของทีมที่คนนั้นดูแล นับทีมละครั้ง
   -- ทีมหนึ่งมีผู้ดูแลได้หลายคน จึงไม่บวกแถวเข้าด้วยกัน ยอดรวมบริษัทใช้สรุปด้านบนซึ่งนับแต่ละทีมครั้งเดียว
   if public._sees_all(u) then
-    select coalesce(jsonb_agg(jsonb_build_object('name', g.nm, 'role', g.rl, 'teams', g.tl, 'budgetPrem', g.bp, 'actualPrem', g.ap, 'achPrem', public._ach(g.ap, g.bp),
+    select coalesce(jsonb_agg(jsonb_build_object('name', g.nm, 'role', g.rl, 'position', g.ps, 'teams', g.tl, 'budgetPrem', g.bp, 'actualPrem', g.ap, 'achPrem', public._ach(g.ap, g.bp),
              'budgetComm', g.bc, 'actualComm', g.ac, 'achComm', public._ach(g.ac, g.bc), 'hasData', g.has) order by g.nm is null, g.rl desc, g.nm), '[]'::jsonb)
       into leaders
-    from (select k.nm, k.rl, jsonb_agg(k.e->>'team' order by k.o) tl,
+    from (select k.nm, k.rl, k.ps, jsonb_agg(k.e->>'team' order by k.o) tl,
                  sum((k.e->>'budgetPrem')::numeric) bp, sum((k.e->>'actualPrem')::numeric) ap, sum((k.e->>'budgetComm')::numeric) bc, sum((k.e->>'actualComm')::numeric) ac,
                  bool_or((k.e->>'hasData')::boolean) has
-          from (select l.uid, l.nm, l.rl, x.e, x.o from jsonb_array_elements(teams) with ordinality x(e, o)
-                  left join (select s.id uid, s.name nm, s.role rl, tm.name tn from public.team_access a join public.teams tm on tm.id = a.team_id
+          from (select l.uid, l.nm, l.rl, l.ps, x.e, x.o from jsonb_array_elements(teams) with ordinality x(e, o)
+                  left join (select s.id uid, s.name nm, s.role rl, coalesce(s.pos_name, s.role) ps, tm.name tn from public.team_access a join public.teams tm on tm.id = a.team_id
                                join public.profiles s on s.id = a.user_id and s.role in ('VP', 'AVP') and s.active and not s.pending) l on l.tn = x.e->>'team') k
-          group by k.uid, k.nm, k.rl) g;
+          group by k.uid, k.nm, k.rl, k.ps) g;
   end if;
 
   for rec in
@@ -2496,15 +2566,15 @@ begin
   u := public._me();
   if not public._module_ok(u, 'admin') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
   return jsonb_build_object(
-    'divisions', jsonb_build_array('TS', 'AC'), 'products', jsonb_build_array('Group EB', 'IL'),
+    'divisions', to_jsonb(public._m_names('division', true)), 'products', to_jsonb(public._m_names('bgt_product', true)),
     'month', public._cur_ym(),
     'teams', coalesce((select jsonb_agg(jsonb_build_object(
         'id', t.id, 'name', t.name, 'division', t.division, 'product', t.product, 'active', t.active, 'order', t.ord,
         'manager', (select jsonb_build_object('id', m.username, 'name', m.name, 'type', m.sales_type) from public.profiles m
                     where m.role = 'M' and m.team = t.name and not m.pending and m.active order by m.created_at, m.username limit 1),
-        'leaders', coalesce((select jsonb_agg(jsonb_build_object('id', s.username, 'name', s.name, 'role', s.role) order by s.role desc, s.name)
+        'leaders', coalesce((select jsonb_agg(jsonb_build_object('id', s.username, 'name', s.name, 'role', s.role, 'position', coalesce(s.pos_name, s.role)) order by s.role desc, s.name)
                              from public.team_access a join public.profiles s on s.id = a.user_id where a.team_id = t.id and s.role in ('VP', 'AVP') and s.active), '[]'::jsonb),
-        'members', coalesce((select jsonb_agg(jsonb_build_object('id', m.username, 'name', m.name, 'role', m.role, 'type', m.sales_type, 'active', m.active, 'placeholder', m.placeholder, 'openDeals', public._open_deals(m.username)) order by m.username)
+        'members', coalesce((select jsonb_agg(jsonb_build_object('id', m.username, 'name', m.name, 'role', m.role, 'position', coalesce(m.pos_name, m.role), 'type', m.sales_type, 'active', m.active, 'placeholder', m.placeholder, 'openDeals', public._open_deals(m.username)) order by m.username)
                               from public.profiles m where public._is_sales(m.role) and m.team = t.name and not m.pending), '[]'::jsonb),
         'refs', public._team_refs(t.name), 'canDelete', public._team_ref_total(t.name) = 0) order by t.ord, t.name) from public.teams t), '[]'::jsonb),
     'moves', coalesce((select jsonb_agg(public._move_view(x) order by x.id desc) from (select * from public.team_moves order by id desc limit 100) x), '[]'::jsonb),
@@ -2658,10 +2728,10 @@ begin
   -- ปรับประวัติก่อน (ด้วยเดือนที่มีผล) แล้วจึงแก้ profiles: trigger ประวัติจะไม่ทำอะไรเพิ่มเพราะประวัติตรงแล้ว
   if has_old then
     perform public._reconcile(om.id, 'AM', om.team, om.pending, v_eff);
-    update public.profiles set role = 'AM' where id = om.id;
+    update public.profiles set role = 'AM', pos_name = null where id = om.id;
   end if;
   perform public._reconcile(nm.id, 'M', t.name, false, v_eff);
-  update public.profiles set role = 'M', team = t.name,
+  update public.profiles set role = 'M', pos_name = null, team = t.name,
     modules = case when 'budget' = any(modules) then modules else array_append(modules, 'budget') end
     where id = nm.id;
   perform public._log(u.username, 'TEAM_MANAGER', t.name, 'OK',
@@ -2935,7 +3005,7 @@ declare
   last_team text := ''; last_prod text := ''; last_member text := ''; labels text[]; vals jsonb; tm text; prod_t text; mem_t text; biz_raw text; biz text;
   nums numeric[]; bad boolean; dv numeric; seen_keys text[] := '{}'; arr numeric[]; av numeric; diff numeric; u0 jsonb; tmr public.teams; o jsonb;
   dh record; fh jsonb; cn text; dhist text; co_seen jsonb := '{}'; dup_blocked int := 0;
-  cur_arr numeric[]; cur_val numeric; has_data boolean; ex_found boolean; is_upd boolean; ok_member boolean; prod_list text[] := array['Group EB','CO-OP','IL','Family Club'];
+  cur_arr numeric[]; cur_val numeric; has_data boolean; ex_found boolean; is_upd boolean; ok_member boolean; prod_list text[] := case when v_kind = 'prospect' then public._p_products() else public._bgt_products() end;
 begin
   dup_mode := case when r->>'dupMode' in ('update', 'reject') then r->>'dupMode' else 'skip' end;
   if v_kind not in ('prospect', 'target', 'actual') then
@@ -3198,7 +3268,7 @@ begin
       biz := case when biz_raw in ('NB', 'NEW', 'NEW BUSINESS') then 'NB' when biz_raw in ('RW', 'RENEW', 'RENEWAL', 'RENEW BUSINESS') then 'RW' end;
       if biz is null then err_total := err_total + 1; errs := public._imp_err(errs, rn, 'Business Type "' || labels[4] || '" ต้องเป็น NB หรือ RW'); continue; end if;
       prod := public._imp_canon(prod_t, prod_list);
-      if prod is null or prod not in ('Group EB', 'IL') then err_total := err_total + 1; errs := public._imp_err(errs, rn, 'Product "' || prod_t || '" ไม่อยู่ในรายการ (Group EB / IL)'); continue; end if;
+      if prod is null then err_total := err_total + 1; errs := public._imp_err(errs, rn, 'Product "' || prod_t || '" ไม่อยู่ในรายการ (' || array_to_string(prod_list, ' / ') || ')'); continue; end if;
       tr := null;
       if tm <> '' then select * into tr from public.teams x where public._imp_team(x.name) = public._imp_team(tm) order by x.ord, x.name limit 1; end if;
       if tm <> '' and tr.name is null then err_total := err_total + 1; errs := public._imp_err(errs, rn, 'ไม่รู้จักทีม "' || tm || '"'); continue; end if;
@@ -3681,11 +3751,12 @@ begin
   -- อ่านทุกตารางใน snapshot เดียวกัน (ฟังก์ชันทำงานในธุรกรรมเดียว) จึงได้ข้อมูลที่สอดคล้องกัน
   d := jsonb_build_object(
     'teams', public._bk_rows('teams', 'x.ord, x.name'),
-    'profiles', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'username', p.username, 'name', p.name, 'role', p.role, 'team', p.team, 'type', p.sales_type, 'deletedAt', p.deleted_at,
+    'profiles', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'username', p.username, 'name', p.name, 'role', p.role, 'position', p.pos_name, 'team', p.team, 'type', p.sales_type, 'deletedAt', p.deleted_at,
         'modules', to_jsonb(p.modules), 'active', p.active, 'pending', p.pending, 'mustChange', p.must_change, 'placeholder', p.placeholder, 'createdAt', p.created_at)
         order by p.username), '[]'::jsonb) from public.profiles p),
     'team_access', public._bk_rows('team_access', 'x.user_id, x.team_id'),
     'ui_config', public._bk_rows('ui_config', 'x.key'),
+    'master_items', public._bk_rows('master_items', 'x.kind, x.ord, x.name'),
     'insurers', public._bk_rows('insurers', 'x.ord, x.name'),
     'prospects', (select coalesce(jsonb_agg(to_jsonb(p) - 'co_norm' - 'en_norm' - 'tax_digits' order by p.seq), '[]'::jsonb) from public.prospects p),
     'prospect_history', public._bk_rows('prospect_history', 'x.id'),
@@ -3753,25 +3824,194 @@ begin
 end $$;
 
 
+-- ===== 11_master.sql =====
+-- Sales Force on Supabase -- 11: หน้า "ข้อมูลตัวเลือก" (ระยะที่ 9, เฉพาะ Admin)
+-- Admin เพิ่ม / เปิด-ปิด / เรียงลำดับ / ลบ (เฉพาะที่ไม่มีข้อมูลใช้อยู่) ได้เอง: Division, Product, Type, ตำแหน่ง, บริษัทประกัน
+-- เปลี่ยนชื่อไม่ได้ เพราะข้อมูลเดิมอ้างด้วยชื่อ (เพิ่มชื่อใหม่แล้วปิดชื่อเดิมแทน)
+
+create or replace function public._m_items(p_kind text) returns table(name text, base text, active boolean, ord int) language sql stable security definer set search_path = public, pg_temp as $$
+  select m.name, m.base, m.active, m.ord from public.master_items m where m.kind = p_kind and p_kind <> 'insurer'
+  union all
+  select i.name, null, i.active, i.ord from public.insurers i where p_kind = 'insurer'
+$$;
+
+-- จำนวนข้อมูลที่ใช้ค่านี้อยู่ (รวมดีลในถังขยะ เพราะกู้คืนได้)
+create or replace function public._m_used(p_kind text, p_name text) returns bigint language sql stable security definer set search_path = public, pg_temp as $$
+  select case p_kind
+    when 'division' then (select count(*) from public.teams where division = p_name)
+    when 'bgt_product' then (select count(*) from public.teams where product = p_name) + (select count(*) from public.budget_targets where product = p_name)
+                          + (select count(*) from public.budget_actuals where product = p_name)
+    when 'p_product' then (select count(*) from public.prospects where products = p_name) + (select count(*) from public.prospects_trash where row->>'products' = p_name)
+    when 'type' then (select count(*) from public.profiles where sales_type = p_name and deleted_at is null)
+    when 'position' then (select count(*) from public.profiles where coalesce(pos_name, role) = p_name and deleted_at is null)
+    when 'insurer' then (select count(*) from public.prospects where insurer = p_name or p_name = any (insurer_quot))
+                      + (select count(*) from public.prospects_trash where row->>'insurer' = p_name or coalesce(row->'insurer_quot', '[]'::jsonb) ? p_name)
+    else 0 end
+$$;
+
+-- ผ่านเฉพาะ Admin: คืน null ถ้าผ่าน
+create or replace function public._m_gate(u public.profiles, p_action text, p_target text) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if u.role = 'Admin' and public._has(u, 'admin') then return null; end if;
+  if p_action <> '' then perform public._log(u.username, p_action, coalesce(p_target, ''), 'DENIED(admin-only)'); end if;
+  return public._deny(403, 'จัดการข้อมูลตัวเลือกได้เฉพาะ Admin');
+end $$;
+
+create or replace function public._m_kind(b jsonb) returns text language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare k text := b->>'kind';
+begin
+  if k is null or k <> all (array['division', 'bgt_product', 'p_product', 'type', 'position', 'insurer']) then perform public._fail('PT400', 'ประเภทรายการไม่ถูกต้อง'); end if;
+  return k;
+end $$;
+
+create or replace function public._m_view(p_kind text) returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce(jsonb_agg(jsonb_build_object('name', x.name, 'base', x.base, 'active', x.active, 'fixed', x.base is not null and x.base = x.name,
+           'used', public._m_used(p_kind, x.name)) order by x.ord, x.name), '[]'::jsonb) from public._m_items(p_kind) x
+$$;
+
+create or replace function public.api_admin_master() returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare u public.profiles; g jsonb;
+begin
+  u := public._me();
+  g := public._m_gate(u, '', ''); if g is not null then return g; end if;
+  return jsonb_build_object('lists', (select jsonb_object_agg(k, public._m_view(k)) from unnest(array['division', 'bgt_product', 'p_product', 'type', 'position', 'insurer']) k),
+    'bases', jsonb_build_array('VP', 'AVP', 'M', 'AM', 'Sale Rep.'));
+end $$;
+
+-- b: {kind, name, base?}
+create or replace function public.api_admin_master_add(b jsonb) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare u public.profiles; g jsonb; k text; nm text; bs text; dup text; mx int; o int;
+begin
+  u := public._me();
+  g := public._m_gate(u, 'MASTER_ADD', b->>'name'); if g is not null then return g; end if;
+  k := public._m_kind(b);
+  perform pg_advisory_xact_lock(7261009);
+  nm := regexp_replace(btrim(coalesce(b->>'name', '')), '\s+', ' ', 'g');
+  mx := case when k = 'insurer' then 40 when k in ('division', 'type', 'position') then 20 else 30 end;
+  if nm = '' or char_length(nm) > mx then perform public._fail('PT400', 'กรุณากรอกชื่อ (ไม่เกิน ' || mx || ' ตัวอักษร)'); end if;
+  if nm ~ '[[:cntrl:]<>"|]' then perform public._fail('PT400', 'ชื่อห้ามมีเครื่องหมาย < > " |'); end if;
+  if k = 'insurer' and nm like '%/%' then perform public._fail('PT400', 'ชื่อบริษัทประกันห้ามมี / (ใช้คั่นหลายบริษัทในไฟล์นำเข้า)'); end if;
+  if upper(nm) = 'ALL' or (k = 'position' and upper(nm) = 'ADMIN') then perform public._fail('PT400', 'ชื่อ "' || nm || '" สงวนไว้ให้ระบบใช้'); end if;
+  select x.name into dup from public._m_items(k) x where upper(regexp_replace(x.name, '\s', '', 'g')) = upper(regexp_replace(nm, '\s', '', 'g')) limit 1;
+  if found then perform public._fail('PT409', 'มี "' || dup || '" อยู่แล้ว (ไม่สนตัวพิมพ์และช่องว่าง) ถ้าปิดใช้อยู่ให้เปิดใช้แทน'); end if;
+  if k = 'position' then
+    bs := b->>'base';
+    if bs is null or bs <> all (array['VP', 'AVP', 'M', 'AM', 'Sale Rep.']) then perform public._fail('PT400', 'กรุณาเลือกว่าตำแหน่งใหม่ใช้สิทธิ์เหมือนตำแหน่งใด'); end if;
+  end if;
+  select coalesce(max(x.ord), 0) + 1 into o from public._m_items(k) x;
+  if k = 'insurer' then insert into public.insurers(name, ord) values (nm, o);
+  else insert into public.master_items(kind, name, base, ord) values (k, nm, bs, o); end if;
+  perform public._log(u.username, 'MASTER_ADD', k || ':' || nm, 'OK', case when bs is not null then 'ใช้สิทธิ์เหมือน ' || bs else '' end);
+  return jsonb_build_object('ok', true, 'items', public._m_view(k));
+end $$;
+
+-- เปิด/ปิดใช้ b: {kind, name, active}
+create or replace function public.api_admin_master_update(b jsonb) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare u public.profiles; g jsonb; k text; x record; act boolean;
+begin
+  u := public._me();
+  g := public._m_gate(u, 'MASTER_UPDATE', b->>'name'); if g is not null then return g; end if;
+  k := public._m_kind(b);
+  if jsonb_typeof(b->'active') is distinct from 'boolean' then perform public._fail('PT400', 'ข้อมูลไม่ถูกต้อง'); end if;
+  act := (b->>'active')::boolean;
+  perform pg_advisory_xact_lock(7261009);
+  select * into x from public._m_items(k) i where i.name = b->>'name';
+  if not found then perform public._fail('PT404', 'ไม่พบรายการนี้ กรุณารีเฟรช'); end if;
+  if x.base = x.name and not act then perform public._fail('PT400', 'ตำแหน่งหลักของระบบปิดไม่ได้'); end if;
+  if x.active and not act and (select count(*) from public._m_items(k) i where i.active) <= 1 then perform public._fail('PT400', 'ต้องมีรายการที่เปิดใช้อย่างน้อย 1 รายการ'); end if;
+  if x.active <> act then
+    if k = 'insurer' then update public.insurers i set active = act where i.name = x.name;
+    else update public.master_items m set active = act where m.kind = k and m.name = x.name; end if;
+    perform public._log(u.username, 'MASTER_UPDATE', k || ':' || x.name, 'OK', case when act then 'เปิดใช้' else 'ปิดใช้' end);
+  end if;
+  return jsonb_build_object('ok', true, 'items', public._m_view(k));
+end $$;
+
+-- เรียงลำดับ b: {kind, names: [ทุกชื่อตามลำดับใหม่]}
+create or replace function public.api_admin_master_order(b jsonb) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare u public.profiles; g jsonb; k text; ns text[]; cur text[];
+begin
+  u := public._me();
+  g := public._m_gate(u, 'MASTER_ORDER', b->>'kind'); if g is not null then return g; end if;
+  k := public._m_kind(b);
+  if jsonb_typeof(b->'names') is distinct from 'array' then perform public._fail('PT400', 'ข้อมูลไม่ถูกต้อง'); end if;
+  perform pg_advisory_xact_lock(7261009);
+  select array_agg(x order by o) into ns from jsonb_array_elements_text(b->'names') with ordinality a(x, o);
+  select array_agg(i.name order by i.ord, i.name) into cur from public._m_items(k) i;
+  if (select array_agg(x order by x collate "C") from unnest(ns) x) is distinct from (select array_agg(x order by x collate "C") from unnest(cur) x) then
+    perform public._fail('PT409', 'รายการเปลี่ยนไปแล้ว กรุณารีเฟรชแล้วเรียงใหม่');
+  end if;
+  if ns <> cur then
+    if k = 'insurer' then update public.insurers i set ord = a.o from unnest(ns) with ordinality a(x, o) where i.name = a.x;
+    else update public.master_items m set ord = a.o from unnest(ns) with ordinality a(x, o) where m.kind = k and m.name = a.x; end if;
+    perform public._log(u.username, 'MASTER_ORDER', k, 'OK', array_to_string(ns, ', '));
+  end if;
+  return jsonb_build_object('ok', true, 'items', public._m_view(k));
+end $$;
+
+-- ลบ (เฉพาะที่ไม่มีข้อมูลใช้อยู่) b: {kind, name}
+create or replace function public.api_admin_master_delete(b jsonb) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare u public.profiles; g jsonb; k text; x record; n bigint;
+begin
+  u := public._me();
+  g := public._m_gate(u, 'MASTER_DELETE', b->>'name'); if g is not null then return g; end if;
+  k := public._m_kind(b);
+  perform pg_advisory_xact_lock(7261009);
+  perform public._tm_lock();   -- กันดีล/เป้าใหม่ที่ใช้ค่านี้ถูกบันทึกระหว่างลบ
+  select * into x from public._m_items(k) i where i.name = b->>'name';
+  if not found then perform public._fail('PT404', 'ไม่พบรายการนี้ กรุณารีเฟรช'); end if;
+  if x.base = x.name then perform public._fail('PT400', 'ตำแหน่งหลักของระบบลบไม่ได้'); end if;
+  n := public._m_used(k, x.name);
+  if n > 0 then
+    perform public._log(u.username, 'MASTER_DELETE', k || ':' || x.name, 'DENIED(in use)', n || ' รายการ');
+    return public._deny(409, 'ลบไม่ได้: มีข้อมูลใช้ "' || x.name || '" อยู่ ' || n || ' รายการ — ปิดใช้งานแทน');
+  end if;
+  if x.active and (select count(*) from public._m_items(k) i where i.active) <= 1 then perform public._fail('PT400', 'ต้องมีรายการที่เปิดใช้อย่างน้อย 1 รายการ'); end if;
+  if k = 'insurer' then
+    delete from public.import_ins_alias where value = x.name;   -- ไม่ให้การนำเข้าครั้งหน้าจับคู่กลับมาที่ชื่อที่ลบแล้ว
+    delete from public.insurers i where i.name = x.name;
+  else delete from public.master_items m where m.kind = k and m.name = x.name; end if;
+  perform public._log(u.username, 'MASTER_DELETE', k || ':' || x.name, 'OK', case when x.base is not null then 'สิทธิ์ ' || x.base else '' end);
+  return jsonb_build_object('ok', true, 'items', public._m_view(k));
+end $$;
+
+
 -- ===== 90_seed_teams.sql =====
--- Sales Force on Supabase -- 90: ทีมเริ่มต้น (แก้ได้ในหน้า จัดการสิทธิ์ > ทีมและลูกทีม) -- รันซ้ำได้ ไม่ทับของเดิม
-insert into public.teams(id, name, division, product, active, ord) values
+-- Sales Force on Supabase -- 90: ทีมเริ่มต้น (แก้ได้ในหน้า จัดการสิทธิ์ > ทีมและลูกทีม) -- ใส่เฉพาะตอนที่ยังไม่มีทีมเลย (รันซ้ำแล้วทีมที่ Admin ลบไปไม่กลับมา)
+insert into public.teams(id, name, division, product, active, ord)
+select * from (values
   ('TM01', 'SM1',  'TS', 'Group EB', true, 0),
   ('TM02', 'SM2',  'TS', 'Group EB', true, 1),
   ('TM03', 'SM3',  'TS', 'Group EB', true, 2),
   ('TM04', 'SM5',  'TS', 'IL',       true, 3),
   ('TM05', 'PSM2', 'TS', 'Group EB', true, 4),
   ('TM06', 'PSM3', 'TS', 'IL',       true, 5),
-  ('TM07', 'AE',   'AC', 'Group EB', true, 6)
-on conflict (id) do nothing;
+  ('TM07', 'AE',   'AC', 'Group EB', true, 6)) v(id, name, division, product, active, ord)
+where not exists (select 1 from public.teams);
 
 
 -- ===== 91_seed_insurers.sql =====
--- Sales Force on Supabase -- 91: รายชื่อบริษัทประกัน (ตรงกับ Insurers ใน server.cs) -- รันซ้ำได้ ไม่ทับของเดิม
+-- Sales Force on Supabase -- 91: รายชื่อบริษัทประกัน (ตรงกับ Insurers ใน server.cs) -- ใส่เฉพาะตอนที่ยังไม่มีรายชื่อเลย (รันซ้ำแล้วชื่อที่ Admin ลบไปไม่กลับมา)
 insert into public.insurers(name, ord)
 select x, o from unnest(array['MTL','GEN','TLI','AZAY','OCEAN','BLA','MSIG','SE LIFE','FALCON','TIP','STARR','PACIFIC CROSS','CHUBB',
   'TOKIO MARINE','DHIPAYA','GT','LMG','AIA','KT-AXA','RABBIT LIFE','ALLIANZ','SAHA LIFE','PHILLIP LIFE','THAI HEALTH','OTHER']) with ordinality a(x, o)
-on conflict (name) do nothing;
+where not exists (select 1 from public.insurers);
+
+
+-- ===== 92_seed_master.sql =====
+-- Sales Force on Supabase -- 92: รายการตัวเลือกเริ่มต้น (แก้ได้ในหน้า จัดการสิทธิ์ > ข้อมูลตัวเลือก)
+-- แต่ละรายการใส่เฉพาะตอนที่ยังว่างอยู่ รันซ้ำแล้วไม่ทับของที่ Admin แก้หรือลบไว้
+insert into public.master_items(kind, name, ord)
+select v.kind, v.name, v.ord from (values
+  ('division', 'TS', 1), ('division', 'AC', 2),
+  ('bgt_product', 'Group EB', 1), ('bgt_product', 'IL', 2),
+  ('p_product', 'Group EB', 1), ('p_product', 'CO-OP', 2), ('p_product', 'IL', 3), ('p_product', 'Family Club', 4),
+  ('type', 'AE', 1), ('type', 'Sale', 2)) v(kind, name, ord)
+where not exists (select 1 from public.master_items m where m.kind = v.kind);
+-- ตำแหน่งหลักของระบบต้องมีครบเสมอ
+insert into public.master_items(kind, name, base, ord)
+select 'position', x, x, o from unnest(array['VP', 'AVP', 'M', 'AM', 'Sale Rep.']) with ordinality a(x, o)
+on conflict (kind, name) do nothing;
 
 
 -- ===== 99_lockdown.sql =====

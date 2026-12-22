@@ -22,6 +22,7 @@
 - หน้าเว็บ: โค้ดอยู่ใน `web/app.js` (ไม่ใช่ใน `index.html`) เพราะ CSP ห้ามสคริปต์ inline และ handler แบบ `onclick="..."` ถ้าสร้าง HTML ด้วย template string ให้ผูก event ด้วย `.onclick = ...` หลังใส่ HTML เท่านั้น
 - สำรองข้อมูล: ตารางใหม่ใน `public` ต้องเพิ่มใน `api_admin_backup` (`09_backup.sql`) ชุดทดสอบระยะที่ 6 ตรวจว่าครบ
 - **ตำแหน่ง (ระยะที่ 8):** Admin / VP / AVP (ไม่สังกัดทีม) / M / AM / Sale Rep. ใช้ตัวช่วยใน `02_core.sql`: `_sees_all(u)` (Admin หรือ VP/AVP ที่ได้สิทธิ์ครบทุกทีม), `_teamless(role)`, `_senior_role(role)` (แต่งตั้งได้เฉพาะ Admin), `_is_sales(role)` (AM, Sale Rep. = เห็นเฉพาะงานตัวเอง), `_team_role(role)` (ถือดีลได้), `_scope_teams(u)` (VP/AVP = ทีมใน `team_access`) ให้ใช้ตัวช่วยเหล่านี้แทนการเทียบชื่อตำแหน่งตรงๆ · ตั้ง/แก้ Budget ตัดสินที่ `_bgt_can_manage` (Admin = ไม่ได้เสมอ)
+- **รายการตัวเลือก (ระยะที่ 9):** ห้ามเขียนรายชื่อ Division / Product / Type / ตำแหน่งตายตัวในโค้ด ใช้ `_m_names(kind, active)` และ `_m_ok(kind, ชื่อ, ค่าเดิม)` · `profiles.role` = ระดับสิทธิ์เสมอ ส่วน `profiles.pos_name` = ชื่อตำแหน่งที่ Admin ตั้งเพิ่ม (ใช้แสดงเท่านั้น ห้ามใช้ตรวจสิทธิ์) · ตารางใหม่ที่อ้างค่าเหล่านี้ต้องเพิ่มใน `_m_used`
 - **บัญชีที่ลบแล้ว:** `profiles.deleted_at` ไม่ว่าง = เก็บไว้แค่ชื่อสำหรับดีล/ยอดเดิม `profiles.id` ไม่มี foreign key ไป `auth.users` แล้ว (ทริกเกอร์ `on_auth_user_deleted` ลบโปรไฟล์ตามแทน) โค้ดใหม่ที่ค้นผู้ใช้ด้วยชื่อหรือแสดงรายชื่อต้องกรอง `deleted_at is null`
 - **Remark:** ทริกเกอร์ `prospects_remark_log` เก็บทุกข้อความลง `prospect_remarks` ถ้าเขียนโค้ดที่คืนค่าเดิม (ไม่ใช่การเขียน Remark ใหม่) ให้ตั้ง `sf.no_remark` = 1 ชั่วคราว
 - ดีลที่ลบย้ายไป `prospects_trash` (ไม่ใช่คอลัมน์ deleted_at) โค้ดที่อ่าน `prospects` จึงไม่ต้องกรองดีลที่ลบ · รหัสดีลใหม่ต้องไม่ชนรหัสใน `prospects_trash` (ทำแล้วในหน้าจอและตัวนำเข้า) · การแก้ข้อมูลที่ต้องเก็บก่อน/หลัง ใช้ `_log_change(usr, action, target, result, detail, before, after)`
@@ -35,6 +36,7 @@
 6. ~~**เก็บงาน**~~ **ทำแล้ว** (`sql/09_backup.sql`, `web/app.js`, `test/phase6_test.sql`) ดู README หัวข้อ "สำรองข้อมูล", "ความปลอดภัยของหน้าเว็บ", "มือถือ"
 7. ~~**บทบาท Admin / Senior Manager + ลบแบบกู้คืนได้ + Audit ก่อน/หลัง**~~ **ทำแล้ว** (แก้ใน `sql/01..09`, `web/app.js`, `test/phase7_test.sql`) ตามคำขอของผู้ใช้ (ไม่มีในระบบเดิม) (ชื่อบทบาทถูกแทนที่ในระยะที่ 8)
 8. ~~**ตำแหน่งใหม่ + Type + สิทธิ์ดูรายทีม + Remark ย้อนหลัง + ลบผู้ใช้**~~ **ทำแล้ว** (`sql/10_delete_user.sql` และแก้ใน `sql/01..09`, `web/app.js`, `test/phase8_test.sql`) ตามคำขอของผู้ใช้ ดู README หัวข้อ "ตำแหน่งและสิทธิ์"
+9. ~~**ข้อมูลตัวเลือกที่ Admin จัดการเอง**~~ **ทำแล้ว** (`sql/11_master.sql`, `sql/92_seed_master.sql` และแก้ใน `sql/01..09`, `web/app.js`, `test/phase9_test.sql`) ดู README หัวข้อ "ข้อมูลตัวเลือก"
 
 ทุกระยะทำครบแล้ว ขั้นถัดไปคือติดตั้งกับ Supabase จริงและทดสอบตามเช็กลิสต์ข้อ 6 ใน README
 

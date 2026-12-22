@@ -4,9 +4,10 @@
 -- การปัดเศษ: ระบบเดิมใช้ R2 = Math.Round(v, 2, MidpointRounding.AwayFromZero) ซึ่งตรงกับ round() ของ Postgres
 
 -- ---------- ค่าคงที่ ----------
-create or replace function public._bgt_products() returns text[] language sql immutable as $$ select array['Group EB', 'IL'] $$;
+-- Product / Division มาจาก master_items (ระยะที่ 9) รวมรายการที่ปิดใช้ เพื่อให้ยอดเดิมยังอยู่ในรายงาน
+create or replace function public._bgt_products() returns text[] language sql stable security definer set search_path = public, pg_temp as $$ select public._m_names('bgt_product') $$;
 create or replace function public._bgt_biz() returns text[] language sql immutable as $$ select array['NB', 'RW'] $$;
-create or replace function public._bgt_divisions() returns text[] language sql immutable as $$ select array['TS', 'AC'] $$;
+create or replace function public._bgt_divisions() returns text[] language sql stable security definer set search_path = public, pg_temp as $$ select public._m_names('division') $$;
 
 -- ---------- ตาราง ----------
 create sequence if not exists public.budget_target_seq;
@@ -18,7 +19,7 @@ create table if not exists public.budget_targets (
   id          text primary key,
   year        int  not null check (year between 2024 and 2040),
   team        text not null references public.teams(name) on update cascade on delete restrict,
-  product     text not null check (product in ('Group EB', 'IL')),
+  product     text not null,
   biz         text not null check (biz in ('NB', 'RW')),
   prem        numeric[] not null check (cardinality(prem) = 12),
   comm        numeric[] not null check (cardinality(comm) = 12),
@@ -27,6 +28,7 @@ create table if not exists public.budget_targets (
   created_at  timestamptz not null default now(),
   unique (year, team, product, biz)
 );
+alter table public.budget_targets drop constraint if exists budget_targets_product_check;
 create index if not exists budget_targets_team_idx on public.budget_targets(team);
 
 -- ยอดจริง: 1 แถว = ปี × เดือน × ทีม × สมาชิก × Product × NB/RW (ช่องว่าง = null ต่างจาก 0)
@@ -292,7 +294,7 @@ begin
     'month', coalesce((select max(month) from public.budget_actuals where year = y), 1),
     'years', (select jsonb_agg(x order by x) from (select year x from public.budget_targets union select year from public.budget_actuals
                                                   union select unnest(array[y - 1, y, y + 1])) s where public._bgt_year_ok(x)),
-    'divisions', to_jsonb(public._bgt_divisions()), 'products', to_jsonb(public._bgt_products()), 'bizTypes', to_jsonb(public._bgt_biz()),
+    'divisions', to_jsonb(public._bgt_divisions()), 'products', to_jsonb(public._bgt_products()), 'productsActive', to_jsonb(public._m_names('bgt_product', true)), 'bizTypes', to_jsonb(public._bgt_biz()),
     'teams', coalesce((select jsonb_agg(jsonb_build_object('team', v.t, 'division', tm.division, 'product', tm.product) order by v.o)
                        from unnest(public._bgt_view_teams(u)) with ordinality v(t, o) left join public.teams tm on tm.name = v.t), '[]'::jsonb),
     'manageTeams', coalesce((select jsonb_agg(v.t order by v.o) from unnest(public._bgt_teams()) with ordinality v(t, o) where public._bgt_can_manage(u, v.t)), '[]'::jsonb),
@@ -356,6 +358,7 @@ begin
         select * into old from public.budget_targets where id = v_id and year = y;
         if not found then perform public._fail('PT404', 'ไม่พบแถวเป้าที่ต้องการแก้ (อาจถูกลบแล้ว) กรุณารีเฟรช'); end if;
       end if;
+      if old.id is null and not public._m_ok('bgt_product', v_prod) then perform public._fail('PT400', 'Product "' || v_prod || '" ปิดใช้งานแล้ว เพิ่มแถวเป้าใหม่ไม่ได้'); end if;
       if old.id is null and exists (select 1 from public.budget_targets x where x.year = y and x.team = v_team and x.product = v_prod and x.biz = v_biz) then
         perform public._fail('PT409', 'มีแถว ' || v_team || ' (' || v_prod || '/' || v_biz || ') อยู่แล้ว กรุณารีเฟรช');
       end if;
@@ -615,13 +618,23 @@ begin
     'prevActual', prev, 'yoy', yoy);
 end $$;
 
+-- คอลัมน์/แถวของ Executive Summary: รายการที่ปิดใช้แสดงเฉพาะเมื่อยังมีเป้าอยู่ (ยอดรวมจึงตรงกับผลบวกเสมอ)
+create or replace function public._bgt_exec_divs(p_year int) returns text[] language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce(array_agg(m.name order by m.ord, m.name), '{}') from public.master_items m where m.kind = 'division'
+    and (m.active or exists (select 1 from public.budget_targets l join public.teams t on t.name = l.team where l.year = p_year and t.division = m.name))
+$$;
+create or replace function public._bgt_exec_prods(p_year int) returns text[] language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce(array_agg(m.name order by m.ord, m.name), '{}') from public.master_items m where m.kind = 'bgt_product'
+    and (m.active or exists (select 1 from public.budget_targets l where l.year in (p_year, p_year - 1) and l.product = m.name))
+$$;
+
 create or replace function public._bgt_exec_row(p_year int, p_label text, p_biz text, p_product text, p_prem boolean, p_grand numeric) returns jsonb
 language sql stable security definer set search_path = public, pg_temp as $$
   with per as (
     select d.o, coalesce((select sum(public._arr_sum(case when p_prem then l.prem else l.comm end))
                           from public.budget_targets l join public.teams t on t.name = l.team
                           where l.year = p_year and t.division = d.dv and (p_biz = '' or l.biz = p_biz) and (p_product = '' or l.product = p_product)), 0) v
-    from unnest(public._bgt_divisions()) with ordinality d(dv, o)),
+    from unnest(public._bgt_exec_divs(p_year)) with ordinality d(dv, o)),
   tot as (select coalesce(sum(v), 0) s from per),
   pv as (select case when exists (select 1 from public.budget_targets where year = p_year - 1)
                      then coalesce((select sum(public._arr_sum(case when p_prem then l.prem else l.comm end)) from public.budget_targets l
@@ -636,10 +649,10 @@ create or replace function public._bgt_exec(p_year int) returns jsonb language p
 declare gp numeric; gc numeric; prods jsonb := '[]'::jsonb; p text;
 begin
   select coalesce(sum(public._arr_sum(prem)), 0), coalesce(sum(public._arr_sum(comm)), 0) into gp, gc from public.budget_targets where year = p_year;
-  foreach p in array public._bgt_products() loop
+  foreach p in array public._bgt_exec_prods(p_year) loop
     prods := prods || jsonb_build_array(public._bgt_exec_row(p_year, p || ' — Premium', '', p, true, gp), public._bgt_exec_row(p_year, p || ' — Commission', '', p, false, gc));
   end loop;
-  return jsonb_build_object('divisions', to_jsonb(public._bgt_divisions()),
+  return jsonb_build_object('divisions', to_jsonb(public._bgt_exec_divs(p_year)),
     'nbrw', jsonb_build_array(
       public._bgt_exec_row(p_year, 'Premium — NB', 'NB', '', true, gp), public._bgt_exec_row(p_year, 'Premium — RW', 'RW', '', true, gp),
       public._bgt_exec_row(p_year, 'Premium — Total', '', '', true, gp),
@@ -704,16 +717,16 @@ begin
   -- รวมยอดตามผู้ดูแล (VP / AVP): แต่ละแถว = ผลรวมของทีมที่คนนั้นดูแล นับทีมละครั้ง
   -- ทีมหนึ่งมีผู้ดูแลได้หลายคน จึงไม่บวกแถวเข้าด้วยกัน ยอดรวมบริษัทใช้สรุปด้านบนซึ่งนับแต่ละทีมครั้งเดียว
   if public._sees_all(u) then
-    select coalesce(jsonb_agg(jsonb_build_object('name', g.nm, 'role', g.rl, 'teams', g.tl, 'budgetPrem', g.bp, 'actualPrem', g.ap, 'achPrem', public._ach(g.ap, g.bp),
+    select coalesce(jsonb_agg(jsonb_build_object('name', g.nm, 'role', g.rl, 'position', g.ps, 'teams', g.tl, 'budgetPrem', g.bp, 'actualPrem', g.ap, 'achPrem', public._ach(g.ap, g.bp),
              'budgetComm', g.bc, 'actualComm', g.ac, 'achComm', public._ach(g.ac, g.bc), 'hasData', g.has) order by g.nm is null, g.rl desc, g.nm), '[]'::jsonb)
       into leaders
-    from (select k.nm, k.rl, jsonb_agg(k.e->>'team' order by k.o) tl,
+    from (select k.nm, k.rl, k.ps, jsonb_agg(k.e->>'team' order by k.o) tl,
                  sum((k.e->>'budgetPrem')::numeric) bp, sum((k.e->>'actualPrem')::numeric) ap, sum((k.e->>'budgetComm')::numeric) bc, sum((k.e->>'actualComm')::numeric) ac,
                  bool_or((k.e->>'hasData')::boolean) has
-          from (select l.uid, l.nm, l.rl, x.e, x.o from jsonb_array_elements(teams) with ordinality x(e, o)
-                  left join (select s.id uid, s.name nm, s.role rl, tm.name tn from public.team_access a join public.teams tm on tm.id = a.team_id
+          from (select l.uid, l.nm, l.rl, l.ps, x.e, x.o from jsonb_array_elements(teams) with ordinality x(e, o)
+                  left join (select s.id uid, s.name nm, s.role rl, coalesce(s.pos_name, s.role) ps, tm.name tn from public.team_access a join public.teams tm on tm.id = a.team_id
                                join public.profiles s on s.id = a.user_id and s.role in ('VP', 'AVP') and s.active and not s.pending) l on l.tn = x.e->>'team') k
-          group by k.uid, k.nm, k.rl) g;
+          group by k.uid, k.nm, k.rl, k.ps) g;
   end if;
 
   for rec in
