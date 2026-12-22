@@ -3337,6 +3337,56 @@ end $$;
 -- ข้อมูลที่อ้างอิงทีม: เพิ่มไม่ได้ (batch เก็บแค่ id) — _team_refs / _team_ref_total ไม่เปลี่ยน
 
 
+-- ===== 09_backup.sql =====
+-- Sales Force on Supabase -- 09: สำรองข้อมูล (ดาวน์โหลดเป็นไฟล์ JSON จากหน้าเว็บ)
+-- ใช้ได้เฉพาะ CEO ที่มีสิทธิ์จัดการ (admin) และบันทึก audit ทุกครั้ง
+-- ไม่รวมข้อมูลของ Supabase Auth (รหัสผ่าน/เซสชัน) — ไฟล์นี้ใช้เก็บสำเนาข้อมูลงาน ไม่ใช่ตัวกู้ระบบทั้งระบบ (ดู README หัวข้อ "สำรองข้อมูล")
+
+create or replace function public._bk_rows(p_table text, p_order text) returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare r jsonb;
+begin
+  execute format('select coalesce(jsonb_agg(to_jsonb(x) order by %s), ''[]''::jsonb) from public.%I x', p_order, p_table) into r;
+  return r;
+end $$;
+
+create or replace function public.api_admin_backup() returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare u public.profiles; d jsonb; n int;
+begin
+  u := public._me();
+  if not public._module_ok(u, 'admin') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
+  if u.role <> 'CEO' then
+    perform public._log(u.username, 'BACKUP', '-', 'DENIED', 'เฉพาะ CEO');
+    return public._deny(403, 'สำรองข้อมูลได้เฉพาะ CEO');
+  end if;
+  -- อ่านทุกตารางใน snapshot เดียวกัน (ฟังก์ชันทำงานในธุรกรรมเดียว) จึงได้ข้อมูลที่สอดคล้องกัน
+  d := jsonb_build_object(
+    'teams', public._bk_rows('teams', 'x.ord, x.name'),
+    'profiles', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'username', p.username, 'name', p.name, 'role', p.role, 'team', p.team,
+        'modules', to_jsonb(p.modules), 'active', p.active, 'pending', p.pending, 'mustChange', p.must_change, 'placeholder', p.placeholder, 'createdAt', p.created_at)
+        order by p.username), '[]'::jsonb) from public.profiles p),
+    'ui_config', public._bk_rows('ui_config', 'x.key'),
+    'insurers', public._bk_rows('insurers', 'x.ord, x.name'),
+    'prospects', (select coalesce(jsonb_agg(to_jsonb(p) - 'co_norm' - 'en_norm' - 'tax_digits' order by p.seq), '[]'::jsonb) from public.prospects p),
+    'prospect_history', public._bk_rows('prospect_history', 'x.id'),
+    'budget_targets', public._bk_rows('budget_targets', 'x.id'),
+    'budget_actuals', public._bk_rows('budget_actuals', 'x.id'),
+    'budget_ind_targets', public._bk_rows('budget_ind_targets', 'x.id'),
+    'member_history', public._bk_rows('member_history', 'x.id'),
+    'team_moves', public._bk_rows('team_moves', 'x.id'),
+    'import_batches', public._bk_rows('import_batches', 'x.id'),
+    'import_ins_alias', public._bk_rows('import_ins_alias', 'x.key'),
+    'import_owner_map', public._bk_rows('import_owner_map', 'x.key'),
+    'audit_log', public._bk_rows('audit_log', 'x.id'));
+  select sum(jsonb_array_length(value))::int into n from jsonb_each(d);
+  perform public._log(u.username, 'BACKUP', '-', 'OK', n || ' แถว');
+  return jsonb_build_object(
+    'filename', 'salesforce-backup-' || to_char(now() at time zone 'Asia/Bangkok', 'YYYYMMDD-HH24MI') || '.json',
+    'data', jsonb_build_object('format', 'salesforce-backup', 'version', 1, 'createdAt', to_char(now() at time zone 'Asia/Bangkok', 'YYYY-MM-DD HH24:MI:SS'),
+                               'createdBy', u.username, 'rows', (select jsonb_object_agg(key, jsonb_array_length(value)) from jsonb_each(d)), 'tables', d));
+end $$;
+
+
 -- ===== 90_seed_teams.sql =====
 -- Sales Force on Supabase -- 90: ทีมเริ่มต้น (แก้ได้ในหน้า จัดการสิทธิ์ > ทีมและลูกทีม) -- รันซ้ำได้ ไม่ทับของเดิม
 insert into public.teams(id, name, division, product, active, ord) values

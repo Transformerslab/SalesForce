@@ -165,6 +165,7 @@
     ['POST', /^\/api\/admin\/teams\/([^/]+)\/manager$/, (m, b) => rpc('api_admin_team_manager', { p_id: dec(m[1]), b: b || {} })],
     ['POST', /^\/api\/admin\/users\/([^/]+)\/transfer-deals$/, (m, b) => rpc('api_admin_transfer_deals', { p_id: dec(m[1]), b: b || {} })],
     ['GET', /^\/api\/admin\/audit$/, () => rpc('api_admin_audit')],
+    ['GET', /^\/api\/admin\/backup$/, () => rpc('api_admin_backup')],
     // ---- นำเข้า Excel (ระยะที่ 5) ----
     ['POST', /^\/api\/admin\/import\/upload$/, (m, b, q, init) => impUpload(init)],
     ['GET', /^\/api\/admin\/import\/batches$/, () => rpc('api_admin_import_batches')],
