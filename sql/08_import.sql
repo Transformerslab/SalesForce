@@ -723,7 +723,7 @@ begin
       if v_owner is null then raise exception 'พบดีลที่ไม่มีเจ้าของ'; end if;
       v_seq := nextval('public.prospect_seq');
       v_id := 'P' || lpad(v_seq::text, greatest(4, length(v_seq::text)), '0');
-      while exists (select 1 from public.prospects where id = v_id) loop
+      while exists (select 1 from public.prospects where id = v_id) or exists (select 1 from public.prospects_trash where id = v_id) loop
         v_seq := nextval('public.prospect_seq'); v_id := 'P' || lpad(v_seq::text, greatest(4, length(v_seq::text)), '0');
       end loop;
       select coalesce(array_agg(x order by n), '{}') into v_quot from jsonb_array_elements_text(e->'quot') with ordinality a(x, n);

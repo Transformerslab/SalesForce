@@ -17,6 +17,11 @@ create or replace function public._log(p_user text, p_action text, p_target text
 returns void language sql security definer set search_path = public, pg_temp as $$
   insert into public.audit_log(usr, action, target, result, detail) values (p_user, p_action, p_target, p_result, p_detail)
 $$;
+-- บันทึกการเปลี่ยนข้อมูลพร้อมข้อมูลก่อน/หลัง (ระยะที่ 7) -- before = null เมื่อสร้างใหม่, after = null เมื่อลบ
+create or replace function public._log_change(p_user text, p_action text, p_target text, p_result text, p_detail text, p_before jsonb, p_after jsonb)
+returns void language sql security definer set search_path = public, pg_temp as $$
+  insert into public.audit_log(usr, action, target, result, detail, before, after) values (p_user, p_action, p_target, p_result, coalesce(p_detail, ''), p_before, p_after)
+$$;
 
 -- ผู้ใช้ปัจจุบัน (ต้อง login, อนุมัติแล้ว, เปิดใช้งาน; ถ้าถูกรีเซ็ตรหัสผ่านต้องเปลี่ยนก่อน ยกเว้น allow_must_change)
 create or replace function public._me(allow_must_change boolean default false)
@@ -34,6 +39,26 @@ end $$;
 
 create or replace function public._has(u public.profiles, m text) returns boolean language sql immutable as $$
   select m = any(u.modules)
+$$;
+
+-- ---------- ขอบเขตตามบทบาท (ระยะที่ 7) ----------
+-- เห็นข้อมูลทุกทีม: CEO และ Admin
+create or replace function public._sees_all(u public.profiles) returns boolean language sql immutable as $$
+  select u.role in ('CEO', 'Admin')
+$$;
+-- บทบาทที่ไม่สังกัดทีม
+create or replace function public._teamless(p_role text) returns boolean language sql immutable as $$
+  select p_role in ('Admin', 'CEO', 'Senior Manager')
+$$;
+-- บทบาทที่ตั้ง/แต่งตั้งได้เฉพาะ Admin (รวมถึงการให้สิทธิ์ admin)
+create or replace function public._senior_role(p_role text) returns boolean language sql immutable as $$
+  select p_role in ('Admin', 'CEO', 'Senior Manager')
+$$;
+-- ทีมที่อยู่ในความรับผิดชอบ: CEO/Admin = ทุกทีม / Senior Manager = ทีมที่ตั้งให้ขึ้นกับตน / Manager, Member = ทีมของตัวเอง
+create or replace function public._scope_teams(u public.profiles) returns text[] language sql stable security definer set search_path = public, pg_temp as $$
+  select case when u.role in ('CEO', 'Admin') then coalesce((select array_agg(t.name order by t.ord, t.name) from public.teams t), '{}'::text[])
+              when u.role = 'Senior Manager' then coalesce((select array_agg(t.name order by t.ord, t.name) from public.teams t where t.sm_id = u.id), '{}'::text[])
+              when u.team is null then '{}'::text[] else array[u.team] end
 $$;
 
 -- ข้อควรระวัง: ถ้าฟังก์ชัน "raise exception" ธุรกรรมทั้งหมดถูกย้อนกลับ รวมถึงบรรทัด audit log ที่เพิ่งเขียน

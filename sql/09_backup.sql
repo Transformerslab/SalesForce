@@ -15,9 +15,9 @@ declare u public.profiles; d jsonb; n int;
 begin
   u := public._me();
   if not public._module_ok(u, 'admin') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
-  if u.role <> 'CEO' then
-    perform public._log(u.username, 'BACKUP', '-', 'DENIED', 'เฉพาะ CEO');
-    return public._deny(403, 'สำรองข้อมูลได้เฉพาะ CEO');
+  if u.role not in ('CEO', 'Admin') then   -- ระยะที่ 7: Admin สำรองข้อมูลได้ด้วย
+    perform public._log(u.username, 'BACKUP', '-', 'DENIED', 'เฉพาะ CEO/Admin');
+    return public._deny(403, 'สำรองข้อมูลได้เฉพาะ Admin หรือ CEO');
   end if;
   -- อ่านทุกตารางใน snapshot เดียวกัน (ฟังก์ชันทำงานในธุรกรรมเดียว) จึงได้ข้อมูลที่สอดคล้องกัน
   d := jsonb_build_object(
@@ -29,6 +29,7 @@ begin
     'insurers', public._bk_rows('insurers', 'x.ord, x.name'),
     'prospects', (select coalesce(jsonb_agg(to_jsonb(p) - 'co_norm' - 'en_norm' - 'tax_digits' order by p.seq), '[]'::jsonb) from public.prospects p),
     'prospect_history', public._bk_rows('prospect_history', 'x.id'),
+    'prospects_trash', public._bk_rows('prospects_trash', 'x.deleted_at, x.id'),
     'budget_targets', public._bk_rows('budget_targets', 'x.id'),
     'budget_actuals', public._bk_rows('budget_actuals', 'x.id'),
     'budget_ind_targets', public._bk_rows('budget_ind_targets', 'x.id'),

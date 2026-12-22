@@ -191,6 +191,7 @@ begin
         'id', t.id, 'name', t.name, 'division', t.division, 'product', t.product, 'active', t.active, 'order', t.ord,
         'manager', (select jsonb_build_object('id', m.username, 'name', m.name) from public.profiles m
                     where m.role = 'Manager' and m.team = t.name and not m.pending and m.active order by m.created_at, m.username limit 1),
+        'sm', (select jsonb_build_object('id', s.username, 'name', s.name, 'active', s.active) from public.profiles s where s.id = t.sm_id),
         'members', coalesce((select jsonb_agg(jsonb_build_object('id', m.username, 'name', m.name, 'active', m.active, 'placeholder', m.placeholder, 'openDeals', public._open_deals(m.username)) order by m.username)
                               from public.profiles m where m.role = 'Member' and m.team = t.name and not m.pending), '[]'::jsonb),
         'refs', public._team_refs(t.name), 'canDelete', public._team_ref_total(t.name) = 0) order by t.ord, t.name) from public.teams t), '[]'::jsonb),
@@ -199,7 +200,10 @@ begin
                                           order by p.username, h.from_ym, h.id)
                          from public.member_history h join public.profiles p on p.id = h.user_id), '[]'::jsonb),
     'candidates', coalesce((select jsonb_agg(jsonb_build_object('id', x.username, 'name', x.name, 'role', x.role, 'team', x.team) order by x.username)
-                             from public.profiles x where x.role <> 'CEO' and not x.pending and x.active and x.team is not null), '[]'::jsonb));
+                             from public.profiles x where not public._teamless(x.role) and not x.pending and x.active and x.team is not null), '[]'::jsonb),
+    -- Senior Manager ที่เลือกเป็นผู้ดูแลทีมได้ (1 ทีมขึ้นกับ SM ได้ 1 คน / 1 SM ดูแลได้หลายทีม)
+    'smCandidates', coalesce((select jsonb_agg(jsonb_build_object('id', x.username, 'name', x.name) order by x.name)
+                              from public.profiles x where x.role = 'Senior Manager' and not x.pending and x.active), '[]'::jsonb));
 end $$;
 
 -- เรียงลำดับทีม: ต้องส่ง id ของทุกทีม ไม่ซ้ำ
@@ -319,7 +323,7 @@ begin
   if not found then perform public._fail('PT404', 'ไม่พบทีม'); end if;
   if not t.active then perform public._fail('PT400', 'ทีมถูกปิดใช้งาน'); end if;
   select * into nm from public.profiles where username = public._jstr(b, 'userId') and not pending and active;
-  if not found or nm.role = 'CEO' then perform public._fail('PT400', 'ผู้ใช้ที่เลือกไม่ถูกต้อง'); end if;
+  if not found or public._teamless(nm.role) then perform public._fail('PT400', 'ผู้ใช้ที่เลือกไม่ถูกต้อง'); end if;
   v_eff := public._jstr(b, 'eff');
   if not public._valid_ym(v_eff) then perform public._fail('PT400', 'เดือนที่มีผลต้องอยู่ในรูปแบบ yyyy-MM'); end if;
   if v_eff > (public._cur_ym() collate "C") then perform public._fail('PT400', 'เปลี่ยน Manager มีผลได้ไม่เกินเดือนปัจจุบัน (ยังไม่รองรับตั้งล่วงหน้า)'); end if;
@@ -380,4 +384,28 @@ begin
   perform public._log(u.username, 'TRANSFER_DEALS', fr.username, 'OK',
     n || ' ดีลเปิด: ' || fr.name || ' (' || coalesce(fr.team, '') || ') -> ' || tu.name || ' (' || tu.team || '); เหตุผล: ' || v_reason);
   return jsonb_build_object('transferred', n);
+end $$;
+
+-- ---------- ระยะที่ 7: ตั้ง Senior Manager ผู้ดูแลทีม ----------
+-- b = {"userId": "<username ของ Senior Manager>"} หรือ {"userId": ""} = ไม่มีผู้ดูแล
+-- มีผลทันที: Senior Manager เห็นและตั้ง Budget ของทีมนี้ได้ / รายงานรวมยอดตามผู้ดูแลปัจจุบันของแต่ละทีม
+create or replace function public.api_admin_team_sm(p_id text, b jsonb) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare u public.profiles; t public.teams; s public.profiles; v_uid text; old_name text;
+begin
+  u := public._me();
+  if not public._module_ok(u, 'admin') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
+  perform public._tm_lock();
+  select * into t from public.teams where id = p_id for update;
+  if not found then perform public._fail('PT404', 'ไม่พบทีม'); end if;
+  v_uid := coalesce(public._trim(public._jstr(coalesce(b, '{}'::jsonb), 'userId')), '');
+  if v_uid <> '' then
+    select * into s from public.profiles where username = v_uid and role = 'Senior Manager' and not pending and active;
+    if not found then perform public._fail('PT400', 'ผู้ใช้ที่เลือกไม่ใช่ Senior Manager ที่เปิดใช้งาน'); end if;
+  end if;
+  select name into old_name from public.profiles where id = t.sm_id;
+  if t.sm_id is not distinct from s.id then return jsonb_build_object('ok', true, 'changed', false); end if;
+  update public.teams set sm_id = s.id where id = t.id;
+  perform public._log_change(u.username, 'TEAM_SM', t.name, 'OK', 'Senior Manager ' || coalesce(old_name, '(ไม่มี)') || ' -> ' || coalesce(s.name, '(ไม่มี)'),
+                             jsonb_build_object('sm', old_name), jsonb_build_object('sm', s.name));
+  return jsonb_build_object('ok', true, 'changed', true);
 end $$;

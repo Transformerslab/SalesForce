@@ -141,6 +141,29 @@ create table if not exists public.prospect_history (
 );
 create index if not exists prospect_history_p_idx on public.prospect_history (prospect_id, id desc);
 
+-- ระยะที่ 7: ลบดีลแบบกู้คืนได้ (soft delete) -- ดีลที่ลบถูกย้ายมาเก็บที่นี่พร้อมประวัติ Admin กู้คืนได้
+-- เก็บแยกตาราง (ไม่ใช่คอลัมน์ deleted_at) เพื่อให้ทุกหน้าจอ/รายงาน/การนำเข้าที่อ่าน prospects ไม่เห็นดีลที่ลบโดยอัตโนมัติ
+create table if not exists public.prospects_trash (
+  id          text primary key,
+  team        text not null,
+  company     text not null,
+  deleted_at  timestamptz not null default now(),
+  deleted_by  text not null,
+  row         jsonb not null,
+  history     jsonb not null default '[]'::jsonb
+);
+create index if not exists prospects_trash_at_idx on public.prospects_trash (deleted_at desc);
+alter table public.prospects_trash enable row level security;
+revoke all on public.prospects_trash from anon, authenticated;
+-- เปลี่ยนชื่อทีม -> ปรับชื่อทีมของดีลที่ลบด้วย (กู้คืนแล้วยังอยู่ทีมเดิม)
+create or replace function public._trash_team_rename() returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  update public.prospects_trash set team = new.name, row = jsonb_set(row, '{team}', to_jsonb(new.name)) where team = old.name;
+  return null;
+end $$;
+drop trigger if exists teams_trash_rename on public.teams;
+create trigger teams_trash_rename after update of name on public.teams for each row when (old.name is distinct from new.name) execute function public._trash_team_rename();
+
 alter table public.insurers         enable row level security;
 alter table public.prospects        enable row level security;
 alter table public.prospect_history enable row level security;
@@ -149,9 +172,20 @@ revoke all on sequence public.prospect_seq, public.prospect_history_id_seq from 
 
 -- ---------- สิทธิ์ ----------
 -- CanSeeP: CEO เห็นทุกดีล / Manager เห็นดีลของทีมตัวเอง / Member เห็นเฉพาะดีลที่ตัวเองเป็นเจ้าของ
-create or replace function public._can_see(u public.profiles, p_team text, p_owner uuid) returns boolean language sql stable as $$
-  select case u.role when 'CEO' then true when 'Manager' then p_team is not distinct from u.team and u.team is not null
+-- ระยะที่ 7: Admin เห็นทุกดีลเหมือน CEO / Senior Manager เห็นดีลของทุกทีมที่ขึ้นกับตน
+create or replace function public._can_see(u public.profiles, p_team text, p_owner uuid) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select case u.role when 'CEO' then true when 'Admin' then true
+                     when 'Senior Manager' then exists (select 1 from public.teams t where t.name = p_team and t.sm_id = u.id)
+                     when 'Manager' then p_team is not distinct from u.team and u.team is not null
                      else p_owner is not null and p_owner = u.id end
+$$;
+-- ทีมที่ผู้ใช้เลือกบันทึกดีลได้ (ต้องอยู่ในความรับผิดชอบ)
+create or replace function public._p_team_ok(u public.profiles, p_team text) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce(p_team, '') <> '' and p_team = any (public._scope_teams(u))
+$$;
+-- ภาพข้อมูลดีลสำหรับ audit log (ก่อน/หลังแก้ไข)
+create or replace function public._psnap(p public.prospects) returns jsonb language sql stable as $$
+  select to_jsonb(p) - 'co_norm' - 'en_norm' - 'tax_digits'
 $$;
 -- CanDeleteP: ต้องไม่ใช่ Member และเห็นดีลนั้น
 create or replace function public._can_delete(u public.profiles, p_team text, p_owner uuid) returns boolean language sql stable as $$
@@ -361,9 +395,10 @@ begin
   u := public._me();
   if not public._module_ok(u, 'prospect') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
   return jsonb_build_object(
-    'teams', case when u.role = 'CEO'
+    'teams', case when public._teamless(u.role)
       then coalesce((select jsonb_agg(t.name order by t.ord, t.name) from public.teams t
-                     where t.active and (t.name <> 'AE' or exists (select 1 from public.prospects p where p.team = t.name))), '[]'::jsonb)   -- ทีม AE ไม่ขาย Prospect (GroupOf ในระบบเดิม)
+                     where t.active and t.name = any (public._scope_teams(u))
+                       and (t.name <> 'AE' or exists (select 1 from public.prospects p where p.team = t.name))), '[]'::jsonb)   -- ทีม AE ไม่ขาย Prospect (GroupOf ในระบบเดิม)
       else jsonb_build_array(u.team) end,
     'months', to_jsonb(public._p_months()), 'products', to_jsonb(public._p_products()), 'statuses', to_jsonb(public._p_statuses()),
     'insurers', coalesce((select jsonb_agg(name order by ord, name) from public.insurers), '[]'::jsonb),
@@ -371,8 +406,8 @@ begin
     'loseReasons', to_jsonb(public._p_lose_reasons()), 'pauseReasons', to_jsonb(public._p_pause_reasons()),
     'sales', coalesce((select jsonb_agg(jsonb_build_object('name', x.name, 'team', x.team) order by x.name)
                        from public.profiles x where x.role in ('Member','Manager') and x.team is not null and not x.pending and x.active
-                         and (u.role = 'CEO' or (u.role = 'Manager' and x.team = u.team) or x.id = u.id)), '[]'::jsonb),
-    'canExport', u.role <> 'Member');
+                         and ((public._teamless(u.role) and x.team = any (public._scope_teams(u))) or (u.role = 'Manager' and x.team = u.team) or x.id = u.id)), '[]'::jsonb),
+    'canExport', u.role <> 'Member', 'canRestore', u.role = 'Admin');
 end $$;
 
 create or replace function public.api_prospects(q jsonb default '{}'::jsonb) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
@@ -416,7 +451,7 @@ declare u public.profiles; d jsonb;
 begin
   u := public._me();
   if not public._module_ok(u, 'prospect') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
-  d := public._dup_check(u, q->>'company', q->>'companyEn', q->>'taxId', q->>'exclude', case when u.role = 'CEO' then coalesce(q->>'team', '') else coalesce(u.team, '') end);
+  d := public._dup_check(u, q->>'company', q->>'companyEn', q->>'taxId', q->>'exclude', case when public._teamless(u.role) then coalesce(q->>'team', '') else coalesce(u.team, '') end);
   return jsonb_build_object('block', d->'block', 'matches', d->'matches');
 end $$;
 
@@ -484,7 +519,7 @@ begin
                                  'fcComm', k->'fcComm', 'wonPremium', (select trim_scale(coalesce(sum(p.est_premium), 0)) from unnest(v_rows) p where p.month = m and p.probability = 1)) j, k
     from (select m, o, (select public._kpi(array_agg(p)) from unnest(v_rows) p where p.month = m) k from unnest(public._p_months() || array['']) with ordinality a(m, o)) y) z
   where (z.k->>'deals')::int > 0;
-  v_by := case when u.role = 'Member' then null when u.role = 'CEO' and v_team in ('', 'All') then 'team' else 'sales' end;
+  v_by := case when u.role = 'Member' then null when public._teamless(u.role) and v_team in ('', 'All') then 'team' else 'sales' end;
   if v_by = 'team' then
     select coalesce(jsonb_agg(public._p_agg(g.k, g.a, t) order by g.k), '[]'::jsonb) into bd from (select p.team k, array_agg(p order by p.seq) a from unnest(v_rows) p group by p.team) g;
   elsif v_by = 'sales' then
@@ -501,10 +536,10 @@ begin
   if not public._module_ok(u, 'prospect') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
   b := coalesce(b, '{}'::jsonb);
   perform public._p_lock();
-  v_team := case when u.role = 'CEO' then coalesce(public._jstr(b, 'team'), '') else u.team end;
+  v_team := case when public._teamless(u.role) then coalesce(public._jstr(b, 'team'), '') else u.team end;
   v_sales := case when u.role = 'Member' then u.name else coalesce(public._jstr(b, 'sales'), '') end;
   o := public._owner_for(v_team, v_sales);
-  if o.id is null or not exists (select 1 from public.teams t where t.name = v_team and t.active) then
+  if o.id is null or not public._p_team_ok(u, v_team) or not exists (select 1 from public.teams t where t.name = v_team and t.active) then
     perform public._log(u.username, 'CREATE_PROSPECT', '-', 'DENIED', 'team=' || coalesce(v_team, '') || ' sales=' || coalesce(v_sales, ''));
     return public._deny(403, 'ทีมหรือ Sales ไม่ถูกต้อง/ไม่มีสิทธิ์');
   end if;
@@ -521,7 +556,7 @@ begin
   end if;
   v_seq := nextval('public.prospect_seq');
   v_id := 'P' || lpad(v_seq::text, greatest(4, length(v_seq::text)), '0');
-  while exists (select 1 from public.prospects where id = v_id) loop
+  while exists (select 1 from public.prospects where id = v_id) or exists (select 1 from public.prospects_trash where id = v_id) loop
     v_seq := nextval('public.prospect_seq'); v_id := 'P' || lpad(v_seq::text, greatest(4, length(v_seq::text)), '0');
   end loop;
   insert into public.prospects(id, seq, team, month, company, company_en, address_th, address_en, business_type, contact_th, contact_en, tel, mobile, tax_id,
@@ -531,8 +566,8 @@ begin
     returning * into r;
   insert into public.prospect_history(prospect_id, usr, text) values (r.id, u.name, 'สร้างรายการ (' || public._ptext(r.probability) || ')');
   if ack then insert into public.prospect_history(prospect_id, usr, text) values (r.id, u.name, d->>'hist'); end if;
-  perform public._log(u.username, 'CREATE_PROSPECT', r.id, case when ack then 'OK_DUP_ACK' else 'OK' end,
-                      case when ack then r.company || ' | ซ้ำกับ ' || (d->>'ids') else r.company end);
+  perform public._log_change(u.username, 'CREATE_PROSPECT', r.id, case when ack then 'OK_DUP_ACK' else 'OK' end,
+                      case when ack then r.company || ' | ซ้ำกับ ' || (d->>'ids') else r.company end, null, public._psnap(r));
   return public._pview(r, u);
 end $$;
 
@@ -550,7 +585,8 @@ begin
     perform public._log(u.username, 'UPDATE_PROSPECT', coalesce(p_id, ''), 'DENIED');
     return public._deny(404, 'ไม่พบรายการ หรือไม่มีสิทธิ์เข้าถึง');
   end if;
-  v_team := case when u.role = 'CEO' and coalesce(public._jstr(b, 'team'), '') <> '' then b->>'team' else old.team end;
+  v_team := case when public._teamless(u.role) and coalesce(public._jstr(b, 'team'), '') <> '' then b->>'team' else old.team end;
+  if v_team <> old.team and not public._p_team_ok(u, v_team) then perform public._fail('PT403', 'ทีมหรือ Sales ไม่ถูกต้อง/ไม่มีสิทธิ์'); end if;
   v_sales := case when u.role = 'Member' or coalesce(public._jstr(b, 'sales'), '') = '' then old.sales else b->>'sales' end;
   v_owner := old.owner_id;
   if v_sales <> old.sales or v_team <> old.team then
@@ -602,7 +638,7 @@ begin
       contact_en = r.contact_en, tel = r.tel, mobile = r.mobile, tax_id = r.tax_id
     where id = p_id returning * into r;
   foreach h in array hi loop insert into public.prospect_history(prospect_id, usr, text) values (p_id, u.name, h); end loop;
-  perform public._log(u.username, 'UPDATE_PROSPECT', p_id, 'OK', array_to_string(ch, '; '));
+  perform public._log_change(u.username, 'UPDATE_PROSPECT', p_id, 'OK', array_to_string(ch, '; '), public._psnap(old), public._psnap(r));
   return public._pview(r, u);
 end $$;
 
@@ -621,8 +657,15 @@ begin
     perform public._log(u.username, 'DELETE_PROSPECT', p_id, 'DENIED');
     return public._deny(403, 'สมาชิกลบรายการไม่ได้ ให้ติดต่อ Manager');
   end if;
-  delete from public.prospects where id = p_id;   -- ประวัติของดีลถูกลบตาม (cascade) ส่วน audit log คงอยู่
-  perform public._log(u.username, 'DELETE_PROSPECT', p_id, 'OK', p.company);
+  -- ลบแบบกู้คืนได้: ย้ายดีลและประวัติไปเก็บที่ prospects_trash แล้วจึงลบออกจาก prospects
+  insert into public.prospects_trash(id, team, company, deleted_by, row, history)
+    values (p.id, p.team, p.company, u.username, public._psnap(p),
+            coalesce((select jsonb_agg(jsonb_build_object('id', h.id, 'at', h.at, 'usr', h.usr, 'text', h.text) order by h.id)
+                      from public.prospect_history h where h.prospect_id = p.id), '[]'::jsonb))
+    on conflict (id) do update set team = excluded.team, company = excluded.company, deleted_at = now(), deleted_by = excluded.deleted_by,
+                                   row = excluded.row, history = excluded.history;
+  delete from public.prospects where id = p_id;
+  perform public._log_change(u.username, 'DELETE_PROSPECT', p_id, 'OK', p.company || ' (ลบแบบกู้คืนได้)', public._psnap(p), null);
   return jsonb_build_object('ok', true);
 end $$;
 
@@ -652,4 +695,58 @@ begin
   return jsonb_build_object('filename', 'prospects.csv', 'csv', chr(65279)
     || 'Team,Month,Company (TH),Company (Eng),Address (TH),Address (Eng),Business Type,Contact Person (TH),Contact Person (Eng),Tel,Mobile,Tax ID,Products,Status,Sales,Eff. Date,Member,EST Premium,Comm. %,EST Comm.,Insurer - Quotations,% Probability,Stage,Remark / Action,Next Action,Next Date,Reason,FC Prem,FC Comm.,Insurer'
     || E'\r\n' || body);
+end $$;
+
+-- ---------- ระยะที่ 7: ดีลที่ถูกลบ / กู้คืน (เฉพาะ Admin) ----------
+create or replace function public.api_admin_prospects_trash() returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare u public.profiles;
+begin
+  u := public._me();
+  if u.role <> 'Admin' then
+    perform public._log(u.username, 'PROSPECT_TRASH', '-', 'DENIED');
+    return public._deny(403, 'ดูดีลที่ถูกลบได้เฉพาะ Admin');
+  end if;
+  return jsonb_build_object('items', coalesce((select jsonb_agg(jsonb_build_object(
+      'id', x.id, 'team', x.team, 'company', x.company, 'sales', x.row->>'sales', 'products', x.row->>'products', 'status', x.row->>'status',
+      'probability', (x.row->>'probability')::numeric, 'stage', public._stage((x.row->>'probability')::numeric), 'estPremium', (x.row->>'est_premium')::numeric,
+      'deletedAt', public._fmt_ts(x.deleted_at), 'deletedBy', coalesce((select p.name from public.profiles p where p.username = x.deleted_by), x.deleted_by))
+    order by x.deleted_at desc, x.id) from (select * from public.prospects_trash order by deleted_at desc limit 500) x), '[]'::jsonb));
+end $$;
+
+create or replace function public.api_admin_prospect_restore(p_id text) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare u public.profiles; x public.prospects_trash; r public.prospects; d jsonb;
+begin
+  u := public._me();
+  if u.role <> 'Admin' then
+    perform public._log(u.username, 'RESTORE_PROSPECT', coalesce(p_id, ''), 'DENIED');
+    return public._deny(403, 'กู้คืนดีลได้เฉพาะ Admin');
+  end if;
+  perform public._p_lock();
+  select * into x from public.prospects_trash where id = p_id for update;
+  if not found then perform public._fail('PT404', 'ไม่พบรายการที่ถูกลบ'); end if;
+  if exists (select 1 from public.prospects where id = x.id) then perform public._fail('PT409', 'มีดีลรหัส ' || x.id || ' อยู่ในระบบแล้ว'); end if;
+  if not exists (select 1 from public.teams where name = x.team) then
+    perform public._fail('PT409', 'กู้คืนไม่ได้: ทีม ' || x.team || ' ถูกลบไปแล้ว');
+  end if;
+  d := public._dup_check(u, x.row->>'company', x.row->>'company_en', x.row->>'tax_id', null, x.team);
+  if (d->>'block')::boolean then
+    perform public._log(u.username, 'RESTORE_PROSPECT', p_id, 'DUP_BLOCKED', d->>'ids');
+    return public._deny(409, 'กู้คืนไม่ได้: บริษัทนี้มีทีมอื่นดูแลอยู่แล้ว', jsonb_build_object('dup', true, 'block', true, 'matches', d->'matches'));
+  end if;
+  insert into public.prospects(id, seq, team, month, company, company_en, address_th, address_en, business_type, contact_th, contact_en, tel, mobile, tax_id,
+      products, status, sales, owner_id, eff_date, members, est_premium, comm_pct, insurer_quot, probability, remark, insurer, updated_by, updated_at,
+      next_action, next_date, reason, batch, created_at)
+    select j.id, j.seq, j.team, j.month, j.company, j.company_en, j.address_th, j.address_en, j.business_type, j.contact_th, j.contact_en, j.tel, j.mobile, j.tax_id,
+      j.products, j.status, j.sales, case when exists (select 1 from public.profiles z where z.id = j.owner_id) then j.owner_id end,
+      j.eff_date, j.members, j.est_premium, j.comm_pct, j.insurer_quot, j.probability, j.remark, j.insurer, u.name, now(),
+      j.next_action, j.next_date, j.reason, null, j.created_at
+    from jsonb_populate_record(null::public.prospects, x.row - 'co_norm' - 'en_norm' - 'tax_digits') j
+    returning * into r;
+  insert into public.prospect_history(id, prospect_id, at, usr, text)
+    select h.id, r.id, h.at, h.usr, h.text from jsonb_to_recordset(x.history) h(id bigint, at timestamptz, usr text, text text)
+    where not exists (select 1 from public.prospect_history z where z.id = h.id);
+  insert into public.prospect_history(prospect_id, usr, text) values (r.id, u.name, 'กู้คืนรายการที่ถูกลบ (ลบเมื่อ ' || public._fmt_ts(x.deleted_at) || ')');
+  delete from public.prospects_trash where id = x.id;
+  perform public._log_change(u.username, 'RESTORE_PROSPECT', r.id, 'OK', r.company, null, public._psnap(r));
+  return public._pview(r, u);
 end $$;

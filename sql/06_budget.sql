@@ -171,10 +171,15 @@ create or replace function public._bgt_teams() returns text[] language sql stabl
   select coalesce(array_agg(name order by ord, name), '{}') from public.teams
 $$;
 create or replace function public._bgt_view_teams(u public.profiles) returns text[] language sql stable security definer set search_path = public, pg_temp as $$
-  select case when u.role = 'CEO' then public._bgt_teams() when u.team is null then '{}'::text[] else array[u.team] end
+  -- ระยะที่ 7: CEO/Admin = ทุกทีม / Senior Manager = ทีมที่ขึ้นกับตน / Manager, Member = ทีมของตัวเอง
+  select case when public._sees_all(u) then public._bgt_teams()
+              when u.role = 'Senior Manager' then array(select v.t from unnest(public._bgt_teams()) with ordinality v(t, o) where v.t = any (public._scope_teams(u)) order by v.o)
+              when u.team is null then '{}'::text[] else array[u.team] end
 $$;
 create or replace function public._bgt_can_manage(u public.profiles, p_team text) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
-  select (u.role = 'CEO' or (u.role = 'Manager' and u.team = p_team)) and exists (select 1 from public.teams t where t.name = p_team and t.active)
+  -- ตั้ง/แก้ Budget: CEO ทุกทีม / Senior Manager ทีมที่ขึ้นกับตน / Manager ทีมตัวเอง -- Admin และ Member แก้ไม่ได้
+  select (u.role = 'CEO' or (u.role = 'Senior Manager' and exists (select 1 from public.teams s where s.name = p_team and s.sm_id = u.id))
+          or (u.role = 'Manager' and u.team = p_team)) and exists (select 1 from public.teams t where t.name = p_team and t.active)
 $$;
 create or replace function public._bgt_team_members(p_team text) returns setof public.profiles language sql stable security definer set search_path = public, pg_temp as $$
   select * from public.profiles where role = 'Member' and team = p_team and active order by username
@@ -292,7 +297,7 @@ begin
     'teams', coalesce((select jsonb_agg(jsonb_build_object('team', v.t, 'division', tm.division, 'product', tm.product) order by v.o)
                        from unnest(public._bgt_view_teams(u)) with ordinality v(t, o) left join public.teams tm on tm.name = v.t), '[]'::jsonb),
     'manageTeams', coalesce((select jsonb_agg(v.t order by v.o) from unnest(public._bgt_teams()) with ordinality v(t, o) where public._bgt_can_manage(u, v.t)), '[]'::jsonb),
-    'canTarget', mgr, 'canEntry', mgr, 'canRank', mgr,
+    'canTarget', mgr and u.role <> 'Admin', 'canEntry', mgr and u.role <> 'Admin', 'canRank', mgr,
     'thresholds', jsonb_build_array(jsonb_build_object('min', 0, 'label', 'Critical'), jsonb_build_object('min', 50, 'label', 'Below Target'),
                                     jsonb_build_object('min', 80, 'label', 'Near Target'), jsonb_build_object('min', 100, 'label', 'Achieved'),
                                     jsonb_build_object('min', 120, 'label', 'Outstanding')),
@@ -500,9 +505,10 @@ begin
   u := public._me();
   g := public._bgt_gate(u, '/api/bgt/actuals', false); if g is not null then return g; end if;
   if not public._bgt_year_ok(y) or mo is null or mo < 1 or mo > 12 then perform public._fail('PT400', 'ปี/เดือนไม่ถูกต้อง'); end if;
-  v_team := case when u.role = 'CEO' then coalesce(q->>'team', '') else coalesce(u.team, '') end;
+  v_team := case when public._teamless(u.role) then coalesce(q->>'team', '') else coalesce(u.team, '') end;
   select * into tm from public.teams where name = v_team;
   if not found then perform public._fail('PT400', 'กรุณาเลือกทีม'); end if;
+  if not (v_team = any (public._bgt_view_teams(u))) then perform public._fail('PT403', 'ไม่มีสิทธิ์ดูข้อมูลทีมนี้'); end if;
   return jsonb_build_object('year', y, 'month', mo, 'team', v_team, 'product', tm.product, 'canEdit', public._bgt_can_manage(u, v_team),
     'rows', coalesce((select jsonb_agg(public._bgt_act_row(m, y, mo, v_team) order by m.username)
                       from public._bgt_members_of(v_team, y, mo) m where u.role <> 'Member' or m.id = u.id), '[]'::jsonb));
@@ -652,7 +658,7 @@ $$;
 create or replace function public._bgt_perf(u public.profiles, p_year int, p_m int, p_period text, p_team text, p_product text, p_biz text, p_division text) returns jsonb
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare ms int[]; v_label text; is_member boolean := u.role = 'Member'; self uuid; vt text[]; ateams text[]; all12 int[] := array[1,2,3,4,5,6,7,8,9,10,11,12];
-  monthly jsonb; split jsonb := '[]'::jsonb; teams jsonb := '[]'::jsonb; members jsonb := '[]'::jsonb; t text; bz text;
+  monthly jsonb; split jsonb := '[]'::jsonb; teams jsonb := '[]'::jsonb; members jsonb := '[]'::jsonb; t text; bz text; sms jsonb := '[]'::jsonb;
   bp numeric; ap numeric; bc numeric; ac numeric; has boolean; ip numeric; ic numeric; tb numeric; ta numeric; tbc numeric; tac numeric; tdiv text; tprod text; rec record;
 begin
   case p_period
@@ -686,11 +692,25 @@ begin
       bc := public._bgt_sum_l(array[t], p_year, p_product, p_biz, false, ms); ac := public._bgt_sum_a(p_year, array[t], null, p_product, p_biz, false, ms);
       has := public._bgt_has_a(p_year, array[t], null, p_product, p_biz, ms);
       teams := teams || jsonb_build_array(jsonb_build_object('team', t, 'division', tdiv, 'product', tprod,
+        'manager', (select m.name from public.profiles m where m.role = 'Manager' and m.team = t and not m.pending and m.active order by m.created_at, m.username limit 1),
+        'sm', (select s.name from public.teams x join public.profiles s on s.id = x.sm_id and s.role = 'Senior Manager' where x.name = t),
         'members', (select count(*) from public._bgt_members_in(t, p_year, ms) x where x.active),
         'budgetPrem', bp, 'actualPrem', ap, 'achPrem', public._ach(ap, bp), 'remainingPrem', greatest(bp - ap, 0),
         'budgetComm', bc, 'actualComm', ac, 'achComm', public._ach(ac, bc), 'status', public._bgt_status(public._ach(ap, bp), bp > 0, has),
         'hasData', has, 'lastUpdated', public._bgt_last_a(p_year, array[t], null, p_product, p_biz)));
     end loop;
+  end if;
+
+  -- รวมยอดตามโครงสร้าง: Senior Manager -> ทีม (1 ทีม = 1 Manager) -- ทีมหนึ่งขึ้นกับ SM ได้คนเดียว จึงไม่นับซ้ำ
+  -- ผลรวมทุกกลุ่ม = ผลรวมทุกทีมที่เห็น = ยอดสรุปด้านบน
+  if public._sees_all(u) then
+    select coalesce(jsonb_agg(jsonb_build_object('sm', g.smname, 'teams', g.tl, 'budgetPrem', g.bp, 'actualPrem', g.ap, 'achPrem', public._ach(g.ap, g.bp),
+             'budgetComm', g.bc, 'actualComm', g.ac, 'achComm', public._ach(g.ac, g.bc), 'hasData', g.has) order by g.smname = '', g.smname), '[]'::jsonb)
+      into sms
+    from (select coalesce(e->>'sm', '') smname, jsonb_agg(e->>'team' order by x.o) tl,
+                 sum((e->>'budgetPrem')::numeric) bp, sum((e->>'actualPrem')::numeric) ap, sum((e->>'budgetComm')::numeric) bc, sum((e->>'actualComm')::numeric) ac,
+                 bool_or((e->>'hasData')::boolean) has
+          from jsonb_array_elements(teams) with ordinality x(e, o) group by coalesce(e->>'sm', '')) g;
   end if;
 
   for rec in
@@ -715,13 +735,14 @@ begin
   end loop;
 
   return jsonb_build_object('year', p_year, 'month', p_m, 'period', p_period, 'label', v_label,
-    'scope', case when is_member then 'self' when u.role = 'CEO' then 'company' else 'team' end, 'months', to_jsonb(ms),
+    'scope', case when is_member then 'self' when public._sees_all(u) then 'company' when u.role = 'Senior Manager' then 'group' else 'team' end, 'months', to_jsonb(ms),
     'hasData', public._bgt_has_a(p_year, ateams, self, p_product, p_biz, ms),
     'prem', public._bgt_summ(self, vt, p_year, p_m, ms, p_product, p_biz, true), 'comm', public._bgt_summ(self, vt, p_year, p_m, ms, p_product, p_biz, false),
     'monthly', monthly, 'split', split, 'teams', teams, 'members', members,
     'topTeam', public._bgt_top(teams, 'team'), 'topMember', case when is_member then null else public._bgt_top(members, 'name') end,
     'lastUpdated', public._bgt_last_a(p_year, ateams, self, p_product, p_biz),
-    'exec', case when u.role = 'CEO' then public._bgt_exec(p_year) end);
+    'sms', sms,
+    'exec', case when public._sees_all(u) then public._bgt_exec(p_year) end);
 end $$;
 
 create or replace function public.api_bgt_performance(q jsonb default '{}'::jsonb) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
@@ -736,7 +757,7 @@ begin
   v_biz := nullif(coalesce(q->>'biz', ''), 'All'); v_div := nullif(coalesce(q->>'division', ''), 'All');
   v_team := coalesce(v_team, ''); v_prod := coalesce(v_prod, ''); v_biz := coalesce(v_biz, ''); v_div := coalesce(v_div, '');
   if v_team <> '' and not exists (select 1 from public.teams where name = v_team) then perform public._fail('PT400', 'ทีมไม่ถูกต้อง'); end if;
-  if v_team <> '' and u.role <> 'CEO' and v_team is distinct from u.team then
+  if v_team <> '' and not (v_team = any (public._bgt_view_teams(u))) then
     perform public._log(u.username, 'VIEW_PERF', v_team, 'DENIED');
     return public._deny(403, 'ไม่มีสิทธิ์ดูข้อมูลทีมนี้');
   end if;

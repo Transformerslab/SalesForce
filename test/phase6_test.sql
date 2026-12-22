@@ -11,7 +11,7 @@ begin
   perform t.as_user('p6mgr');
   perform t.denied('select public.api_admin_backup()', 403, 'สำรองข้อมูล: Manager ที่มีสิทธิ์ admin ใช้ไม่ได้ (เฉพาะ CEO)');
   reset role;
-  perform t.ok(t.audit_last('BACKUP') = '- | DENIED | เฉพาะ CEO', 'สำรองข้อมูล: audit DENIED');
+  perform t.ok(t.audit_last('BACKUP') = '- | DENIED | เฉพาะ CEO/Admin', 'สำรองข้อมูล: audit DENIED');
   perform t.as_user('p6ceo2');
   perform t.denied('select public.api_admin_backup()', 403, 'สำรองข้อมูล: CEO ที่ไม่มีสิทธิ์ admin ใช้ไม่ได้');
   perform t.as_user(null);

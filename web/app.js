@@ -12,7 +12,11 @@ async function api(path,method='GET',body){
   let d=null; try{d=await r.json()}catch{} return {status:r.status,data:d};
 }
 let me=null, current=null;
-const roleTh={CEO:'CEO — เห็นทุกทีม',Manager:'Manager — เห็นทั้งทีม',Member:'สมาชิก — เห็นเฉพาะของตัวเอง'};
+const roleTh={Admin:'Admin — ดูแลระบบ เห็นทุกทีม','Senior Manager':'Senior Manager — ทีมในความรับผิดชอบ',CEO:'CEO — เห็นทุกทีม',Manager:'Manager — เห็นทั้งทีม',Member:'Sales (สมาชิก) — เห็นเฉพาะของตัวเอง'};
+// ระยะที่ 7: บทบาทที่ดูได้หลายทีม (เลือกทีมได้) / ไม่สังกัดทีม
+const WIDE=['CEO','Admin','Senior Manager'];
+const wide=()=>WIDE.includes(me.role);
+const teamless=r=>WIDE.includes(r);
 const has = m => me.modules.includes(m);
 
 // ---------- เมนูหลัก: เฉพาะ Budget และ Prospect ----------
@@ -133,14 +137,14 @@ async function renderProspect(){
 }
 const dueBadge=(p)=>{ if(!p.nextDate) return p.probability>0?'<span class="due none">ยังไม่ตั้งวัน</span>':''; const diff=Math.round((new Date(p.nextDate)-new Date(TODAY))/864e5);
   return (diff<0?`<span class="due over">เลยกำหนด ${-diff} วัน</span>`:diff===0?'<span class="due today">วันนี้</span>':`<span class="due soon${diff<=7?' wk':''}">อีก ${diff} วัน</span>`)+` <span class="hint">${esc(p.nextDate)}</span>`};
-const scopeText=()=>me.role==='CEO'?'ทุกทีม':me.role==='Manager'?`ทีม ${me.team}`:`เฉพาะของ ${me.name}`;
+const scopeText=()=>me.role==='CEO'||me.role==='Admin'?'ทุกทีม':me.role==='Senior Manager'?`ทีมในความรับผิดชอบ${PM&&PM.teams?' ('+PM.teams.join(', ')+')':''}`:me.role==='Manager'?`ทีม ${me.team}`:`เฉพาะของ ${me.name}`;
 // ---------- งานวันนี้ ----------
 async function renderToday(){
   const r=await api('/api/prospects/today'); const v=$('#pview'); if(!v) return;
   if(r.status!==200){v.innerHTML=`<div class="box err">${esc(r.data?.error||'โหลดไม่สำเร็จ')}</div>`;return}
   const d=r.data; TODAY=d.today; $('#scopeBadge').textContent='ขอบเขตข้อมูล: '+scopeText();
   const all=[...d.groups.overdue,...d.groups.today,...d.groups.week]; window._items=Object.fromEntries(all.map(p=>[p.id,p]));
-  const who=me.role==='Member'?'ของฉัน':me.role==='Manager'?'ของทีม '+me.team:'ของทุกทีม';
+  const who=me.role==='Member'?'ของฉัน':me.role==='Manager'?'ของทีม '+me.team:me.role==='Senior Manager'?'ของทีมในความรับผิดชอบ':'ของทุกทีม';
   const card=(p,cls)=>`<div class="tk ${cls}"><div class="tk-h"><b>${esc(p.company)}</b><span class="tag ${stageCls(p.probability)}">${esc(p.probability<0?'Non-active':Math.round(p.probability*100)+'%')}</span></div>
     <div class="tk-m">${me.role!=='Member'?esc(p.sales)+' · ':''}${esc(p.products)} · ${esc(p.status)} · EST ${thb(p.estPremium)}${p.effDate?' · Eff. '+esc(p.effDate):''}</div>
     ${(p.contactTh||p.contactEn||p.tel||p.mobile)?`<div class="tk-m">${esc([p.contactTh,p.contactEn].filter(Boolean).join(' / '))}${p.tel?' · Tel '+esc(p.tel):''}${p.mobile?' · '+esc(p.mobile):''}</div>`:''}
@@ -167,8 +171,8 @@ const thbM=n=>'฿'+fm(n);
 async function renderDash(){
   const v=$('#pview'); if(!v) return;
   const r=await api('/api/prospects/dashboard?team='+encodeURIComponent(DT)); if(r.status!==200){v.innerHTML=`<div class="box err">${esc(r.data?.error||'โหลดไม่สำเร็จ')}</div>`;return}
-  const d=r.data,k=d.kpi; $('#scopeBadge').textContent='ขอบเขตข้อมูล: '+scopeText()+(me.role==='CEO'&&DT!=='All'?` · ${DT}`:'');
-  const teamSel=me.role==='CEO'&&PM.teams.length>1?`<div class="filters" style="margin-bottom:14px"><div><label>Team</label><select id="dTeam">${opt(PM.teams,DT)}</select></div></div>`:'';
+  const d=r.data,k=d.kpi; $('#scopeBadge').textContent='ขอบเขตข้อมูล: '+scopeText()+(wide()&&DT!=='All'?` · ${DT}`:'');
+  const teamSel=wide()&&PM.teams.length>1?`<div class="filters" style="margin-bottom:14px"><div><label>Team</label><select id="dTeam">${opt(PM.teams,DT)}</select></div></div>`:'';
   const maxS=Math.max(1,...d.stages.map(s=>s.estPremium)), maxM=Math.max(1,...d.months.map(m=>m.fcPremium));
   const stageRows=d.stages.map(s=>`<div class="frow ${s.value===1?'s100':s.value===0?'s0':s.value<0?'sNA':''}"><div class="nm">${esc(s.label==='N/A'?'Non-active':s.label)}<small>${esc(s.stage)}</small></div><div><div class="bw"><i style="width:${Math.max(s.deals?2:0,s.estPremium/maxS*100)}%"></i></div></div><div class="vl"><b>${num(s.deals)}</b> ดีล<br><span class="hint">${fm(s.estPremium)}</span></div></div>`).join('');
   const monthCols=d.months.map(m=>`<div class="mc" title="เดือน ${esc(m.month)}: FC ${num(m.fcPremium)} · EST ${num(m.estPremium)} · Won ${num(m.wonPremium)}"><div class="v">${fm(m.fcPremium)}</div><div class="bar2" style="height:${Math.max(2,m.fcPremium/maxM*130)}px"><i style="height:${m.fcPremium?Math.min(100,m.wonPremium/m.fcPremium*100):0}%"></i></div><div class="m">${esc(m.month)}</div></div>`).join('');
@@ -186,7 +190,7 @@ async function renderDash(){
    ${bd}
    <p class="note">วิธีคิด: FC Premium = EST Premium × %Probability (Non-active นับ 0) และ FC Comm. = EST Comm. × %Probability — <b>คำนวณจากสูตรนี้เสมอ ไม่ใช้ค่า FC ที่พิมพ์ใน Excel</b> · Win rate = Won ÷ (Won + Lose) นับตามจำนวนดีล ไม่รวมดีลที่ยังเปิดอยู่และ Non-active</p>`;
   if($('#dTeam')) $('#dTeam').onchange=e=>{DT=e.target.value; renderDash()};
-  v.onclick=e=>{const c=e.target.closest('[data-gol]'); if(c){F.due=c.dataset.gol; if(me.role==='CEO'&&DT!=='All') F.team=DT; pTab='list'; renderProspect()}};
+  v.onclick=e=>{const c=e.target.closest('[data-gol]'); if(c){F.due=c.dataset.gol; if(wide()&&DT!=='All') F.team=DT; pTab='list'; renderProspect()}};
 }
 function renderProspectList(){
   const teamSel = PM.teams.length>1 ? `<div><label>Team</label><select data-f="team">${opt(PM.teams,F.team)}</select></div>` : `<div><label>Team</label><select disabled><option>${esc(PM.teams[0])}</option></select></div>`;
@@ -239,8 +243,7 @@ const qs=()=>new URLSearchParams({...F,sort,dir,page,pageSize:50}).toString();
 async function loadP(){
   const r=await api('/api/prospects?'+qs()); if(r.status!==200){$('#listErr').textContent='โหลดข้อมูลไม่สำเร็จ ('+r.status+')';return}
   const d=r.data;
-  const scope = me.role==='CEO'?'ทุกทีม':me.role==='Manager'?`ทีม ${me.team}`:`เฉพาะของ ${me.name}`;
-  $('#scopeBadge').textContent='ขอบเขตข้อมูล: '+scope;
+  $('#scopeBadge').textContent='ขอบเขตข้อมูล: '+scopeText();
   $('#scope').textContent=`พบ ${d.total} รายการตามตัวกรอง`;
   TODAY=d.today; const du=d.due;
   $('#dueBar').innerHTML='<span>งานที่ต้องติดตาม:</span>'+[['All','ทั้งหมด',null,''],['overdue','เลยกำหนด',du.overdue,'over'],['today','ถึงกำหนดวันนี้',du.today,'today'],['week','ภายใน 7 วัน',du.week,''],['nodate','ยังไม่ตั้งวันติดตาม',du.nodate,'']]
@@ -270,7 +273,7 @@ async function loadP(){
   const listClick=async e=>{const t=e.target;
     if(t.dataset.s){ if(sort===t.dataset.s) dir=dir==='asc'?'desc':'asc'; else{sort=t.dataset.s;dir='asc'} return loadP() }
     if(t.dataset.edit) openForm(window._items[t.dataset.edit]);
-    if(t.dataset.del && confirm('ลบรายการนี้?')){const r=await api('/api/prospects/'+encodeURIComponent(t.dataset.del),'DELETE'); if(r.status===200) loadP(); else $('#listErr').textContent=r.data?.error||'ลบไม่สำเร็จ'}};
+    if(t.dataset.del && confirm('ลบรายการนี้?\n(Admin กู้คืนได้จากเมนู จัดการสิทธิ์ > ดีลที่ถูกลบ)')){const r=await api('/api/prospects/'+encodeURIComponent(t.dataset.del),'DELETE'); if(r.status===200) loadP(); else $('#listErr').textContent=r.data?.error||'ลบไม่สำเร็จ'}};
   $('#tbl').onclick=listClick; $('#pcards').onclick=listClick;
   const listChange=async e=>{const id=e.target.dataset.prob; if(!id) return; const p=window._items[id]; const np=parseFloat(e.target.value); const resetSel=()=>{e.target.value=String(p.probability)};
     if(np===1 && !p.insurer){ resetSel(); openForm({...p,probability:1},'เลือก Insurer ที่ปิดการขายก่อนบันทึกสถานะ Won'); return }
@@ -303,13 +306,13 @@ function dupPopup(list,block,entered){
   });
 }
 function openForm(p,notice){
-  const isNew=!p; const d=p||{team:me.role==='CEO'?PM.teams[0]:me.team,month:'',company:'',products:PM.products[0],status:PM.statuses[0],sales:me.role==='Member'?me.name:'',effDate:'',members:0,estPremium:0,commPct:0.07,insurerQuot:[],probability:0.25,remark:'',insurer:'',nextAction:'',nextDate:addDays(7),reason:'',history:[]};
+  const isNew=!p; const d=p||{team:wide()?PM.teams[0]:me.team,month:'',company:'',products:PM.products[0],status:PM.statuses[0],sales:me.role==='Member'?me.name:'',effDate:'',members:0,estPremium:0,commPct:0.07,insurerQuot:[],probability:0.25,remark:'',insurer:'',nextAction:'',nextDate:addDays(7),reason:'',history:[]};
   const salesOpts=t=>PM.sales.filter(s=>s.team===t).map(s=>s.name);
   if(!d.sales) d.sales=salesOpts(d.team)[0]||'';
   const hist=(d.history||[]);
   $('#modalHost').innerHTML=`<div class="modalbg"><div class="modal"><h2>${isNew?'เพิ่ม Prospect':'แก้ไข Prospect '+esc(d.id)}</h2>${notice?`<div class="err">${esc(notice)}</div>`:''}
    <form class="grid" id="fm" autocomplete="off"><div class="sect">ข้อมูลลูกค้า</div>
-    <div class="f"><label>Team</label>${me.role==='CEO'?`<select name="team">${PM.teams.map(t=>`<option ${t===d.team?'selected':''}>${esc(t)}</option>`).join('')}</select>`:`<input class="ro" value="${esc(d.team)}" disabled>`}</div>
+    <div class="f"><label>Team</label>${wide()?`<select name="team">${PM.teams.map(t=>`<option ${t===d.team?'selected':''}>${esc(t)}</option>`).join('')}</select>`:`<input class="ro" value="${esc(d.team)}" disabled>`}</div>
     <div class="f"><label>Sales</label>${me.role==='Member'?`<input class="ro" value="${esc(d.sales)}" disabled>`:`<select name="sales" id="salesSel">${salesOpts(d.team).map(s=>`<option ${s===d.sales?'selected':''}>${esc(s)}</option>`).join('')}</select>`}</div>
     <div class="f"><label>Month</label><select name="month"><option value="">(ไม่ระบุ)</option>${PM.months.map(m=>`<option ${m===d.month?'selected':''}>${m}</option>`).join('')}</select></div>
     <div class="f two"><label>Company (TH) *</label><input name="company" required maxlength="200" value="${esc(d.company)}" placeholder="ชื่อบริษัทภาษาไทย"></div>
@@ -399,6 +402,7 @@ const KIND={prem:'Premium',comm:'Commission'};
 let BM=null,BF=null,bTab=null,BDIRTY=false;
 window.addEventListener('beforeunload',e=>{if(BDIRTY){e.preventDefault();e.returnValue=''}});
 const isMgr=()=>BM.role!=='Member';
+const bWide=()=>WIDE.includes(BM.role);
 const pn=s=>{s=String(s??'').trim(); if(s==='') return null; if(s==='-') return 0; const ng=/^\(.*\)$/.test(s); s=s.replace(/[(),฿\s]/g,''); if(s===''||!/^-?\d+(\.\d+)?$/.test(s)) return NaN; const v=Number(s); return ng?-v:v};
 const fv=(v,z)=>v==null?'':(z&&Number(v)===0?'':Number(v).toLocaleString('en-US',{maximumFractionDigits:2}));
 const periodText=d=>d.period==='month'?`เดือน ${MTH[d.month-1]} ${d.year}`:d.period==='quarter'?`ไตรมาส ${d.label} ${d.year} (${MTH[d.months[0]-1]}–${MTH[d.months[2]-1]})`:d.period==='ytd'?`YTD ${MTH[0]}–${MTH[d.month-1]} ${d.year}`:`ทั้งปี ${d.year}`;
@@ -413,12 +417,12 @@ async function renderBudget(){
   BM=r.data; BDIRTY=false;
   if(!BF) BF={year:BM.year,month:BM.month,period:'ytd',kind:'prem',team:'All',product:'All',biz:'All'};
   { const vis=bVisible(); if(!vis.includes(bTab)) bTab=vis[0]; }
-  $('#scopeBadge').textContent='ขอบเขตข้อมูล: '+(BM.role==='CEO'?'ทุกทีม':BM.role==='Manager'?'ทีม '+BM.team:'เฉพาะของฉัน');
+  $('#scopeBadge').textContent='ขอบเขตข้อมูล: '+(BM.role==='CEO'||BM.role==='Admin'?'ทุกทีม':BM.role==='Senior Manager'?'ทีมในความรับผิดชอบ ('+BM.teams.map(t=>t.team).join(', ')+')':BM.role==='Manager'?'ทีม '+BM.team:'เฉพาะของฉัน')+(BM.role==='Admin'?' · ดูอย่างเดียว (Admin แก้ Budget ไม่ได้)':'');
   $('#page').innerHTML=`<div id="tgt-app" class="tgt"><div class="ptabs" id="btabs"></div><div id="bmsg" class="tgt-msg" role="status"></div><div id="bbody"></div></div>`;
   $('#btabs').onclick=e=>{const b=e.target.closest('[data-bt]'); if(b) bGo(b.dataset.bt)};
   bGo(bTab,true);
 }
-const bVisible=()=>uiItems('budget',[['dash','ภาพรวม'],['perf','ผลงาน'],['rank','อันดับ'],['entry','กรอกยอดจริง'],['target','ตั้งเป้า']]).map(i=>i.key).filter(k=>isMgr()||k==='dash'||k==='perf');
+const bVisible=()=>uiItems('budget',[['dash','ภาพรวม'],['perf','ผลงาน'],['rank','อันดับ'],['entry','กรอกยอดจริง'],['target','ตั้งเป้า']]).map(i=>i.key).filter(k=>k==='dash'||k==='perf'||(k==='rank'?BM.canRank:k==='entry'?BM.canEntry:k==='target'?BM.canTarget:false));
 function bTabs(){
   const T=uiItems('budget',[['dash','ภาพรวม'],['perf','ผลงาน'],['rank','อันดับ'],['entry','กรอกยอดจริง'],['target','ตั้งเป้า']]).filter(i=>bVisible().includes(i.key));
   $('#btabs').innerHTML=T.map(i=>`<button type="button" data-bt="${i.key}" class="${bTab===i.key?'on':''}">${esc(i.label)}</button>`).join('');
@@ -433,7 +437,7 @@ function filterBar(){
   const sel=(id,l,opts,cur)=>`<div><label for="${id}">${l}</label><select id="${id}">${opts.map(([v,t])=>`<option value="${esc(v)}" ${String(v)===String(cur)?'selected':''}>${esc(t)}</option>`).join('')}</select></div>`;
   return `<div class="tgt-panel tgt-filters">`+
    sel('fYear','ปีงบ',BM.years.map(y=>[y,y]),BF.year)+sel('fPeriod','ช่วงเวลา',PERIODS,BF.period)+sel('fMonth',BF.period==='ytd'?'ถึงเดือน':'เดือนอ้างอิง',MTH.map((t,i)=>[i+1,t]),BF.month)+
-   (BM.role==='CEO'?sel('fTeam','ทีม',[['All','ทุกทีม'],...BM.teams.map(t=>[t.team,t.team+' ('+t.division+')'])],BF.team):'')+
+   (bWide()?sel('fTeam','ทีม',[['All','ทุกทีม'],...BM.teams.map(t=>[t.team,t.team+' ('+t.division+')'])],BF.team):'')+
    sel('fProd','Product',[['All','ทุก Product'],...BM.products.map(p=>[p,p])],BF.product)+sel('fBiz','ประเภท',[['All','NB + RW'],['NB','NB — New Business'],['RW','RW — Renewal']],BF.biz)+
    `<div><label>วัดผลด้วย</label><div class="tgt-seg" id="fKind">${Object.entries(KIND).map(([k,l])=>`<button type="button" data-k="${k}" class="${BF.kind===k?'on':''}">${l}</button>`).join('')}</div></div></div>`;
 }
@@ -443,7 +447,7 @@ function bindFilter(re){
   $('#fKind').onclick=e=>{const b=e.target.closest('[data-k]'); if(b){BF.kind=b.dataset.k; re()}};
 }
 async function perf(){
-  const q=new URLSearchParams({year:BF.year,month:BF.month,period:BF.period,team:BM.role==='CEO'?BF.team:'All',product:BF.product,biz:BF.biz});
+  const q=new URLSearchParams({year:BF.year,month:BF.month,period:BF.period,team:bWide()?BF.team:'All',product:BF.product,biz:BF.biz});
   const r=await api('/api/bgt/performance?'+q); const v=$('#bres');
   if(r.status!==200){v.innerHTML=`<div class="box err">${esc(r.data?.error||'โหลดไม่สำเร็จ')}</div>`;return null}
   return r.data;
@@ -476,7 +480,7 @@ async function bDash(){
   const note=!d.hasData?`<div class="tgt-banner">ยังไม่มีการบันทึกยอดจริงในช่วงนี้ (No Data) — ตัวเลข Actual แสดงเป็น 0 แต่ไม่ได้หมายถึงยอดขาย 0 บาท</div>`:'';
   const noTgt=k.budget<=0?`<div class="tgt-banner">${d.scope==='self'?'ยังไม่มีเป้ารายบุคคลของคุณ (Manager เป็นผู้ตั้ง)':'ไม่มีเป้าในช่วง/ตัวกรองนี้'} — Achievement แสดงเป็น "-"</div>`:'';
   const st=StatusLike(k.ach,k.budget>0,d.hasData);
-  let h=`<div class="tgt-sub">${periodText(d)} · ${kn}${BF.biz!=='All'?' · '+BF.biz:''}${BF.product!=='All'?' · '+esc(BF.product):''}${d.scope==='company'&&BF.team!=='All'?` · ทีม ${esc(BF.team)} <button type="button" class="sec" id="allT">ดูทุกทีม</button>`:''}</div>${note}${noTgt}
+  let h=`<div class="tgt-sub">${periodText(d)} · ${kn}${BF.biz!=='All'?' · '+BF.biz:''}${BF.product!=='All'?' · '+esc(BF.product):''}${(d.scope==='company'||d.scope==='group')&&BF.team!=='All'?` · ทีม ${esc(BF.team)} <button type="button" class="sec" id="allT">ดูทุกทีม</button>`:''}</div>${note}${noTgt}
    <div class="tgt-grid">${kpi('เป้า'+(d.period==='month'?'เดือนนี้':'ช่วงที่เลือก'),'฿'+bn(k.budget),`เป้าทั้งปี ฿${bn(k.annualBudget)}`,bn(k.budget))}
    ${kpi('ยอดจริง (Actual)','฿'+bn(k.actual),d.lastUpdated?'อัปเดตล่าสุด '+esc(d.lastUpdated.slice(0,16)):'')}
    ${kpi('Achievement',bp(k.ach),chip(st))}
@@ -487,9 +491,15 @@ async function bDash(){
    <div class="tgt-two"><div class="tgt-panel"><h2>เป้า vs ยอดจริง รายเดือน — ${kn} ${d.year}</h2>${monthlyChart(d.monthly,BF.kind)}</div>
    <div class="tgt-panel"><h2>NB vs RW — ${periodText(d)}</h2>${splitHTML(d)}</div></div>`;
   if(d.teams.length){
-    h+=`<div class="tgt-panel"><h2>ผลงานรายทีม ${d.scope==='company'?'<small>(กดที่ทีมเพื่อดูรายคน)</small>':''}</h2><div class="tgt-scroll"><table><thead><tr><th>Team</th><th>Division</th><th>เป้า</th><th>ยอดจริง</th><th>Achievement</th><th>ยังขาด</th><th>สถานะ</th></tr></thead><tbody>`+
+    h+=`<div class="tgt-panel"><h2>ผลงานรายทีม ${d.scope==='company'||d.scope==='group'?'<small>(กดที่ทีมเพื่อดูรายคน)</small>':''}</h2><div class="tgt-scroll"><table><thead><tr><th>Team</th><th>Division</th><th>เป้า</th><th>ยอดจริง</th><th>Achievement</th><th>ยังขาด</th><th>สถานะ</th></tr></thead><tbody>`+
     d.teams.map(t=>{const b=BF.kind==='prem'?t.budgetPrem:t.budgetComm,a=BF.kind==='prem'?t.actualPrem:t.actualComm,ac=BF.kind==='prem'?t.achPrem:t.achComm; const s=StatusLike(ac,b>0,t.hasData);
-      return `<tr ${d.scope==='company'?`class="tgt-click" data-drill="${esc(t.team)}"`:''}><td><b>${esc(t.team)}</b> <small>${esc(t.product)}</small></td><td>${esc(t.division)}</td><td>${bz(b)}</td><td>${t.hasData?bn(a):'-'}</td><td>${bp(ac)}</td><td>${b>0?bn(Math.max(b-a,0)):'-'}</td><td>${chip(s)}</td></tr>`}).join('')+`</tbody></table></div></div>`;
+      return `<tr ${d.scope==='company'||d.scope==='group'?`class="tgt-click" data-drill="${esc(t.team)}"`:''}><td><b>${esc(t.team)}</b> <small>${esc(t.product)}</small>${t.manager?`<div class="hint">Manager: ${esc(t.manager)}${t.sm?' · SM: '+esc(t.sm):''}</div>`:t.sm?`<div class="hint">SM: ${esc(t.sm)}</div>`:''}</td><td>${esc(t.division)}</td><td>${bz(b)}</td><td>${t.hasData?bn(a):'-'}</td><td>${bp(ac)}</td><td>${b>0?bn(Math.max(b-a,0)):'-'}</td><td>${chip(s)}</td></tr>`}).join('')+`</tbody></table></div></div>`;
+  }
+  // รวมยอดตามโครงสร้าง: Senior Manager -> ทีม (ทีมหนึ่งอยู่กลุ่มเดียว ผลรวมทุกกลุ่ม = ยอดรวมด้านบน)
+  if(d.sms&&d.sms.length&&BF.team==='All'){
+    h+=`<div class="tgt-panel"><h2>รวมยอดตาม Senior Manager <small>(ทีมหนึ่งนับในกลุ่มเดียว — ผลรวมทุกกลุ่มเท่ากับยอดรวมด้านบน)</small></h2><div class="tgt-scroll"><table><thead><tr><th>Senior Manager</th><th>ทีม</th><th>เป้า</th><th>ยอดจริง</th><th>Achievement</th><th>สถานะ</th></tr></thead><tbody>`+
+    d.sms.map(g=>{const b=BF.kind==='prem'?g.budgetPrem:g.budgetComm,a=BF.kind==='prem'?g.actualPrem:g.actualComm,ac=BF.kind==='prem'?g.achPrem:g.achComm;
+      return `<tr><td><b>${g.sm?esc(g.sm):'<span class="hint">ไม่มี Senior Manager</span>'}</b></td><td>${g.teams.map(esc).join(', ')}</td><td>${bz(b)}</td><td>${g.hasData?bn(a):'-'}</td><td>${bp(ac)}</td><td>${chip(StatusLike(ac,b>0,g.hasData))}</td></tr>`}).join('')+`</tbody></table></div></div>`;
   }
   if(d.scope!=='self'&&(d.scope==='team'||BF.team!=='All')){
     const rows=memberTable(d.members.map(x=>({...x})),BF.kind); const top=rows.filter(r=>r._rank).sort((a,b)=>a._rank-b._rank).slice(0,5);
@@ -596,11 +606,11 @@ function wireSheet(root,onDirty){
 // ===== ตั้งเป้า =====
 let TG=null;
 async function bTarget(){
-  TG=TG||{year:BF.year,mode:'team',team:'',lines:[],del:[]}; TG.lines=[]; TG.del=[]; if(BM.role!=='CEO'||!BM.manageTeams.includes(TG.team)) TG.team=BM.role==='CEO'?(BM.manageTeams[0]||''):BM.team;
+  TG=TG||{year:BF.year,mode:'team',team:'',lines:[],del:[]}; TG.lines=[]; TG.del=[]; if(!bWide()||!BM.manageTeams.includes(TG.team)) TG.team=bWide()?(BM.manageTeams[0]||''):BM.team;
   const b=$('#bbody');
   b.innerHTML=`<div class="tgt-panel tgt-filters"><div><label for="tY">ปีงบ</label><select id="tY">${BM.years.map(y=>`<option ${y===TG.year?'selected':''}>${y}</option>`).join('')}</select></div>
    <div><label>รูปแบบ</label><div class="tgt-seg" id="tM"><button type="button" data-m="team" class="${TG.mode==='team'?'on':''}">เป้าทีม (Team / Product / NB-RW)</button><button type="button" data-m="ind" class="${TG.mode==='ind'?'on':''}">เป้ารายบุคคล (ไม่บังคับ)</button></div></div>
-   ${TG.mode==='ind'&&BM.role==='CEO'?`<div><label for="tT">ทีม</label><select id="tT">${BM.manageTeams.map(t=>`<option ${t===TG.team?'selected':''}>${t}</option>`).join('')}</select></div>`:''}
+   ${TG.mode==='ind'&&bWide()?`<div><label for="tT">ทีม</label><select id="tT">${BM.manageTeams.map(t=>`<option ${t===TG.team?'selected':''}>${t}</option>`).join('')}</select></div>`:''}
    <div class="tgt-actions"><button type="button" class="act" id="tSave">บันทึกทั้งหมด</button>${TG.mode==='team'?'<button type="button" class="sec" id="tCopy">คัดลอกเป้าจากปีก่อน</button>':''}<button type="button" class="sec" id="tExp">Export CSV</button></div></div>
    <div id="tBody" class="tgt-panel">กำลังโหลด…</div>`;
   $('#tY').onchange=e=>{if(BDIRTY&&!confirm('มีข้อมูลที่ยังไม่ได้บันทึก ต้องการทิ้งการแก้ไขหรือไม่?')){e.target.value=TG.year;return} BDIRTY=false; TG.year=+e.target.value; bTarget()};
@@ -664,11 +674,11 @@ function tExport(){
 // ===== กรอกยอดจริง =====
 let EF=null;
 async function bEntry(){
-  EF=EF||{}; EF.year=EF.year||BF.year; EF.month=EF.month||BF.month; EF.team=BM.role==='CEO'?(EF.team||BM.manageTeams[0]):BM.team;
+  EF=EF||{}; EF.year=EF.year||BF.year; EF.month=EF.month||BF.month; EF.team=bWide()?(BM.manageTeams.includes(EF.team)?EF.team:BM.manageTeams[0]):BM.team;
   const b=$('#bbody');
   b.innerHTML=`<div class="tgt-panel tgt-filters"><div><label for="eY">ปี</label><select id="eY">${BM.years.map(y=>`<option ${y===EF.year?'selected':''}>${y}</option>`).join('')}</select></div>
    <div><label for="eM">เดือน</label><select id="eM">${MTH.map((m,i)=>`<option value="${i+1}" ${i+1===EF.month?'selected':''}>${m}</option>`).join('')}</select></div>
-   ${BM.role==='CEO'?`<div><label for="eT">ทีม</label><select id="eT">${BM.manageTeams.map(t=>`<option ${t===EF.team?'selected':''}>${t}</option>`).join('')}</select></div>`:`<div><label>ทีม</label><b class="tgt-fix">${esc(EF.team)}</b></div>`}
+   ${bWide()?`<div><label for="eT">ทีม</label><select id="eT">${BM.manageTeams.map(t=>`<option ${t===EF.team?'selected':''}>${t}</option>`).join('')}</select></div>`:`<div><label>ทีม</label><b class="tgt-fix">${esc(EF.team)}</b></div>`}
    <div class="tgt-actions"><button type="button" class="act" id="eSave">บันทึกทั้งหมด</button><button type="button" class="sec" id="eExp">Export CSV</button>${BM.role==='CEO'&&BM.sampleCount>0?'<button type="button" class="sec" id="eClr">ล้างข้อมูลตัวอย่าง</button>':''}</div></div>
    <div id="eBody" class="tgt-panel">กำลังโหลด…</div>`;
   const chg=(id,k,num)=>{$(id).onchange=e=>{if(BDIRTY&&!confirm('มีข้อมูลที่ยังไม่ได้บันทึก ต้องการทิ้งการแก้ไขหรือไม่?')){e.target.value=EF[k];return} BDIRTY=false; EF[k]=num?+e.target.value:e.target.value; bEntry()}};
@@ -718,10 +728,11 @@ async function eClear(){
 function admToast(t,k){let m=document.getElementById('admToast');if(!m){m=document.createElement('div');m.id='admToast';m.setAttribute('role','status');m.style.cssText='position:fixed;right:16px;bottom:16px;max-width:380px;padding:10px 14px;border-radius:10px;color:#fff;z-index:30;font-size:14px';document.body.appendChild(m)}m.style.background=k==='bad'?'#a93226':'#117044';m.textContent=t;m.style.display='block';clearTimeout(m._t);m._t=setTimeout(()=>{m.style.display='none'},4500)}
 let adminTab='users';
 async function renderAdmin(){
-  const T=[['users','ผู้ใช้และสิทธิ์'],['teams','ทีมและลูกทีม'],['labels','ชื่อหัวข้อและลำดับ'],['import','นำเข้าข้อมูล'],['audit','Audit log']];
+  const T=[['users','ผู้ใช้และสิทธิ์'],['teams','ทีมและลูกทีม'],['labels','ชื่อหัวข้อและลำดับ'],['import','นำเข้าข้อมูล'],...(me.role==='Admin'?[['trash','ดีลที่ถูกลบ']]:[]),['audit','Audit log']];
+  if(!T.some(x=>x[0]===adminTab)) adminTab='users';
   $('#page').innerHTML=`<div class="tabs">${T.map(([k,l])=>`<button data-t="${k}" class="${adminTab===k?'on':''}">${l}</button>`).join('')}</div><div id="adm"></div>`;
   $('#page').onclick=e=>{if(e.target.dataset.t){adminTab=e.target.dataset.t;renderAdmin()}};
-  adminTab==='users'?adminUsers():adminTab==='teams'?adminTeams():adminTab==='labels'?adminLabels():adminTab==='import'?adminImport():adminAudit();
+  adminTab==='users'?adminUsers():adminTab==='teams'?adminTeams():adminTab==='labels'?adminLabels():adminTab==='import'?adminImport():adminTab==='trash'?adminTrash():adminAudit();
 }
 // ---------- ชื่อหัวข้อและลำดับเมนู/แท็บ ----------
 async function adminLabels(){
@@ -756,16 +767,17 @@ async function adminTeams(){
   const members=teams.flatMap(t=>t.members.filter(m=>m.active).map(m=>({...m,team:t.name})));
   const pend=D.moves.filter(m=>m.status==='pending');
   $('#adm').innerHTML=`<div class="box"><b>จัดการทีมและลูกทีม</b><p class="hint" style="margin:6px 0 0">ทุกการแก้ไขบันทึกใน Audit log · ลบทีมที่มีข้อมูลไม่ได้ (ปิดใช้งานแทน) · เดือนปัจจุบัน ${esc(D.month)}</p></div><div id="tmsg"></div>
-  <div class="box"><h3>รายชื่อทีม</h3><div class="tbl"><table><tr><th>ลำดับ</th><th>ชื่อทีม</th><th>Division</th><th>Product</th><th>Manager</th><th>สมาชิก</th><th>ดีลเปิด</th><th>ใช้งาน</th><th></th></tr>`+
+  <div class="box"><h3>รายชื่อทีม</h3><div class="tbl"><table><tr><th>ลำดับ</th><th>ชื่อทีม</th><th>Division</th><th>Product</th><th>Senior Manager</th><th>Manager</th><th>สมาชิก</th><th>ดีลเปิด</th><th>ใช้งาน</th><th></th></tr>`+
   teams.map((t,i)=>`<tr data-t="${esc(t.id)}" style="${t.active?'':'opacity:.6'}"><td><button data-up="${i}" ${i===0?'disabled':''} aria-label="ขึ้น">↑</button><button data-dn="${i}" ${i===teams.length-1?'disabled':''} aria-label="ลง">↓</button></td>
    <td><input name="name" value="${esc(t.name)}" maxlength="20" style="width:90px"></td>
    <td><select name="division">${optList(D.divisions,t.division)}</select></td><td><select name="product">${optList(D.products,t.product)}</select></td>
+   <td><select name="sm" data-smt="${esc(t.id)}" aria-label="Senior Manager ของทีม ${esc(t.name)}">${optList((D.smCandidates||[]).map(x=>[x.id,x.name]).concat(t.sm&&!(D.smCandidates||[]).some(x=>x.id===t.sm.id)?[[t.sm.id,t.sm.name+' (ปิด)']]:[]),t.sm?t.sm.id:'','— ไม่มี —')}</select></td>
    <td>${t.manager?esc(t.manager.name):'<span class="hint">ไม่มี</span>'}</td>
    <td>${t.members.filter(m=>m.active).length}<div class="hint">${t.members.map(m=>esc(m.name)+(m.active?'':' (ปิด)')).join(', ')}</div></td>
    <td>${t.refs.openDeals}<div class="hint">ทั้งหมด ${t.refs.deals}</div></td>
    <td><input type="checkbox" name="active" ${t.active?'checked':''}></td>
    <td><button class="act" data-save="${esc(t.id)}">บันทึก</button> <button data-del="${esc(t.id)}" ${t.canDelete?'':'disabled title="มีข้อมูลอ้างอิง ลบไม่ได้ — ปิดใช้งานแทน"'}>ลบ</button> <span class="hint" data-msg></span></td></tr>`).join('')+
-  `<tr id="newTeam"><td>+</td><td><input name="name" placeholder="ชื่อทีมใหม่" maxlength="20" style="width:90px"></td><td><select name="division">${optList(D.divisions,'TS')}</select></td><td><select name="product">${optList(D.products,'Group EB')}</select></td><td colspan="4"></td><td><button class="act" data-add="1">เพิ่มทีม</button> <span class="hint" data-msg></span></td></tr></table></div></div>
+  `<tr id="newTeam"><td>+</td><td><input name="name" placeholder="ชื่อทีมใหม่" maxlength="20" style="width:90px"></td><td><select name="division">${optList(D.divisions,'TS')}</select></td><td><select name="product">${optList(D.products,'Group EB')}</select></td><td colspan="5"></td><td><button class="act" data-add="1">เพิ่มทีม</button> <span class="hint" data-msg></span></td></tr></table></div></div>
   <div class="box"><h3>ย้ายลูกทีม</h3><div class="tgt-tool" style="gap:10px;flex-wrap:wrap;display:flex;align-items:flex-end">
    <label>คน<br><select id="mvUser">${optList(members.map(m=>[m.id,`${m.name} (${m.team}) · ดีลเปิด ${m.openDeals}`]),'','— เลือกสมาชิก —')}</select></label>
    <label>ย้ายไปทีม<br><select id="mvTeam">${optList(active.map(t=>t.name),'','— เลือกทีม —')}</select></label>
@@ -806,6 +818,10 @@ async function adminTeams(){
     if(d.up!==undefined||d.dn!==undefined){const i=+(d.up??d.dn), j=d.up!==undefined?i-1:i+1; const ids=teams.map(t=>t.id); [ids[i],ids[j]]=[ids[j],ids[i]]; const rr=await api('/api/admin/teams/reorder','POST',{ids}); if(rr.status===200) adminTeams(); else say('#tmsg',false,rr.data?.error||'ไม่สำเร็จ'); return}
     if(d.cancel){if(!confirm('ยกเลิกการย้ายล่วงหน้านี้?')) return; const rr=await api('/api/admin/teams/moves/'+d.cancel,'DELETE'); if(rr.status===200) adminTeams(); else say('#tmsg',false,rr.data?.error||'ไม่สำเร็จ')}
   };
+  // Senior Manager ผู้ดูแลทีม: มีผลทันทีเมื่อเลือก
+  $('#adm').onchange=async e=>{const id=e.target.dataset.smt; if(!id) return; const t=byId[id], v=e.target.value;
+    if(!confirm(v?`ให้ ${e.target.selectedOptions[0].text} ดูแลทีม ${t.name}? (เห็นและตั้ง Budget ของทีมนี้ได้ทันที)`:`ยกเลิก Senior Manager ของทีม ${t.name}?`)){e.target.value=t.sm?t.sm.id:'';return}
+    const rr=await api('/api/admin/teams/'+encodeURIComponent(id)+'/sm','POST',{userId:v}); if(rr.status===200){admToast('บันทึก Senior Manager ของทีม '+t.name+' แล้ว');adminTeams()} else {admToast(rr.data?.error||'ไม่สำเร็จ','bad'); e.target.value=t.sm?t.sm.id:''}};
 }
 // ---------- ข. นำเข้าข้อมูลจาก Excel (Import Wizard 9 ขั้น) ----------
 const IW_STEPS=['อัปโหลด','เลือก Sheet','ดูตัวอย่าง','แมปคอลัมน์','ตรวจข้อมูล','ตรวจซ้ำ','สรุปก่อนนำเข้า','ยืนยัน','ผลลัพธ์'];
@@ -936,17 +952,20 @@ function iwBind(){
     if(t.id==='iwOk'){ $('#iwCommit').disabled=!t.checked||S.busy||!(S.report&&S.report.canCommit) }
   };
 }
-const roleShort={CEO:'CEO',Manager:'Manager',Member:'สมาชิก (Member)'};
+const roleShort={Admin:'Admin',CEO:'CEO','Senior Manager':'Senior Manager',Manager:'Manager',Member:'Sales (Member)'};
 const modTh={budget:'Budget',prospect:'Prospect',admin:'จัดการสิทธิ์'};
-const defMods=(role,team)=>role==='CEO'?['budget','prospect','admin']:team==='AE'?['budget']:['budget','prospect'];
+// ระยะที่ 7: สิทธิ์ admin ให้ตาม Admin เท่านั้น (CEO ไม่ได้สิทธิ์ admin อัตโนมัติ)
+const defMods=(role,team)=>role==='Admin'?['budget','prospect','admin']:teamless(role)?['budget','prospect']:team==='AE'?['budget']:['budget','prospect'];
 async function adminUsers(){
   const r=await api('/api/admin/users'); if(r.status!==200){$('#adm').innerHTML=`<div class="box err">${esc(r.data?.error||'เปิดไม่ได้')}</div>`;return}
-  const {users,allModules,roles,teams}=r.data;
+  const {users,allModules,roles,teams,isAdmin}=r.data;
+  // บัญชีที่แก้ได้เฉพาะ Admin: บทบาทระดับสูง หรือมีสิทธิ์ admin
+  const locked=u=>!isAdmin&&u.id!==me.id&&(teamless(u.role)||u.modules.includes('admin'));
   const pend=users.filter(u=>u.pending), act=users.filter(u=>!u.pending);
   me.pending=pend.length; renderNav();
-  const roleOpts=(cur)=>roles.map(x=>`<option value="${x}" ${x===cur?'selected':''}>${esc(roleShort[x]||x)}</option>`).join('');
+  const roleOpts=(cur)=>(roles.includes(cur)?'':`<option value="${esc(cur)}" selected>${esc(roleShort[cur]||cur)}</option>`)+roles.map(x=>`<option value="${x}" ${x===cur?'selected':''}>${esc(roleShort[x]||x)}</option>`).join('');
   const teamOpts=(cur)=>`<option value="">— เลือกทีม —</option>`+teams.map(t=>`<option ${t===cur?'selected':''}>${esc(t)}</option>`).join('');
-  const modBox=(u,self,pre)=>allModules.map(m=>`<label><input type="checkbox" name="m" value="${m}" ${pre.includes(m)?'checked':''} ${self&&m==='admin'?'disabled':''}>${modTh[m]}</label>`).join('');
+  const modBox=(u,self,pre)=>allModules.map(m=>`<label><input type="checkbox" name="m" value="${m}" ${pre.includes(m)?'checked':''} ${(self||!isAdmin)&&m==='admin'||locked(u)?'disabled':''}>${modTh[m]}</label>`).join('');
   $('#adm').innerHTML=`<div class="box"><b>วิธีกำหนดสิทธิ์</b><p class="hint" style="margin:6px 0 0">1) ให้พนักงานกด “สมัครสมาชิก” ที่หน้าเข้าสู่ระบบ → 2) คำขอจะขึ้นในกล่อง “รออนุมัติ” ด้านล่าง → 3) เลือก <b>ตำแหน่ง</b> (CEO เห็นทุกทีม · Manager เห็นทั้งทีม · สมาชิก เห็นเฉพาะของตัวเอง) และ <b>ทีม</b> แล้วกด อนุมัติ · การแก้ไขมีผลทันที (ผู้ใช้ต้องรีเฟรชหน้า) และบันทึกใน Audit log · ชื่อที่แสดงของสมาชิกต้องตรงกับชื่อเซลส์ในข้อมูล Prospect จึงจะเห็นดีลของตัวเอง</p></div>
   <div id="tmpbox"></div>`+
   (pend.length?`<div class="box" style="border-color:#e0a82e"><h3>รออนุมัติ (${pend.length})</h3><div class="tbl"><table><tr><th>ผู้สมัคร</th><th>ตำแหน่ง</th><th>ทีม</th><th>เมนูที่ใช้ได้</th><th></th></tr>`+
@@ -956,15 +975,15 @@ async function adminUsers(){
      <td><button class="act" data-ok="${esc(u.id)}">อนุมัติ</button> <button data-no="${esc(u.id)}">ปฏิเสธ</button> <span class="hint" data-msg></span></td></tr>`).join('')+`</table></div></div>`:'')+
   `<div class="box"><h3>ผู้ใช้ทั้งหมด (${act.length})</h3><div class="tbl"><table><tr><th>ผู้ใช้</th><th>ตำแหน่ง</th><th>ทีม</th><th>เมนูที่ใช้ได้</th><th>เปิดใช้งาน</th><th></th></tr>`+
     act.map(u=>{const self=u.id===me.id;return `<tr data-u="${esc(u.id)}"><td>${u.registered?`<input name="name" value="${esc(u.name)}" maxlength="80" style="width:150px">`:`<b>${esc(u.name)}</b>`}<div class="hint">${esc(u.id)}${u.registered&&!u.placeholder?' · สมัครเอง':''}${u.placeholder?' · บัญชีรอเปิดใช้ (สร้างจากการนำเข้า — เมื่อพร้อมใช้ ติ๊กเปิดใช้งานและรีเซ็ตรหัสผ่าน)':''}${u.mustChange?' · ต้องเปลี่ยนรหัส':''}${u.openDeals?` · ดีลเปิด <b>${u.openDeals}</b>`:''}</div></td>
-     <td><select name="role" ${self?'disabled':''}>${roleOpts(u.role)}</select></td>
-     <td><select name="team" ${(u.role==='CEO'||u.team)?'disabled':''} ${u.team&&u.role!=='CEO'?'title="ย้ายทีมที่แท็บ ทีมและลูกทีม (เก็บประวัติ + จัดการดีลที่เปิดอยู่)"':''}><option value="">-</option>${teams.map(t=>`<option ${t===u.team?'selected':''}>${esc(t)}</option>`).join('')}${u.team&&!teams.includes(u.team)?`<option selected>${esc(u.team)}</option>`:''}</select>${u.team&&u.role!=='CEO'?'<div class="hint">ย้ายทีม: แท็บ “ทีมและลูกทีม”</div>':''}</td>
+     <td><select name="role" ${self||locked(u)?'disabled':''}>${roleOpts(u.role)}</select>${locked(u)?'<div class="hint">แก้ได้เฉพาะ Admin</div>':''}</td>
+     <td><select name="team" ${(teamless(u.role)||u.team||locked(u))?'disabled':''} ${u.team&&!teamless(u.role)?'title="ย้ายทีมที่แท็บ ทีมและลูกทีม (เก็บประวัติ + จัดการดีลที่เปิดอยู่)"':''}><option value="">-</option>${teams.map(t=>`<option ${t===u.team?'selected':''}>${esc(t)}</option>`).join('')}${u.team&&!teams.includes(u.team)?`<option selected>${esc(u.team)}</option>`:''}</select>${u.team&&u.role!=='CEO'?'<div class="hint">ย้ายทีม: แท็บ “ทีมและลูกทีม”</div>':''}</td>
      <td class="mods">${modBox(u,self,u.modules)}</td>
-     <td><input type="checkbox" name="active" ${u.active?'checked':''} ${self?'disabled':''}></td><td><button class="act" data-save="${esc(u.id)}">บันทึก</button> ${self?'':`<button data-reset="${esc(u.id)}" title="ออกรหัสผ่านชั่วคราวให้ผู้ใช้">รีเซ็ตรหัสผ่าน</button>`} ${u.openDeals?`<button data-td="${esc(u.id)}" title="โอนดีลที่ยังเปิดอยู่ทั้งหมดให้คนอื่น (จำเป็นก่อนปิดบัญชี)">โอนดีลทั้งหมดให้…</button>`:''} <span class="hint" data-msg></span></td></tr>`}).join('')+`</table></div></div>`;
+     <td><input type="checkbox" name="active" ${u.active?'checked':''} ${self||locked(u)?'disabled':''}></td><td>${locked(u)?'':`<button class="act" data-save="${esc(u.id)}">บันทึก</button>`} ${self||locked(u)?'':`<button data-reset="${esc(u.id)}" title="ออกรหัสผ่านชั่วคราวให้ผู้ใช้">รีเซ็ตรหัสผ่าน</button>`} ${u.openDeals?`<button data-td="${esc(u.id)}" title="โอนดีลที่ยังเปิดอยู่ทั้งหมดให้คนอื่น (จำเป็นก่อนปิดบัญชี)">โอนดีลทั้งหมดให้…</button>`:''} <span class="hint" data-msg></span></td></tr>`}).join('')+`</table></div></div>`;
   const rowBody=tr=>({role:tr.querySelector('[name=role]').value,team:tr.querySelector('[name=team]').value||null,active:tr.dataset.pend?true:tr.querySelector('[name=active]').checked,modules:[...tr.querySelectorAll('[name=m]:checked')].map(x=>x.value)});
   const say=(tr,ok,t)=>{const m=tr.querySelector('[data-msg]'); m.style.color=ok?'var(--ok)':'var(--bad)'; m.textContent=t};
   $('#adm').onclick=async e=>{
     const d=e.target.dataset; const tr=e.target.closest('tr');
-    if(d.ok){ const body=rowBody(tr); if(body.role!=='CEO'&&!body.team){say(tr,false,'กรุณาเลือกทีม');return}
+    if(d.ok){ const body=rowBody(tr); if(!teamless(body.role)&&!body.team){say(tr,false,'กรุณาเลือกทีม');return}
       const rr=await api('/api/admin/users/'+encodeURIComponent(d.ok),'PUT',body); if(rr.status===200) adminUsers(); else say(tr,false,rr.data?.error||'ไม่สำเร็จ'); return }
     if(d.no){ if(!confirm('ปฏิเสธและลบคำขอสมัครของ '+d.no+' ?')) return; const rr=await api('/api/admin/users/'+encodeURIComponent(d.no)+'/reject','POST'); if(rr.status===200) adminUsers(); else say(tr,false,rr.data?.error||'ไม่สำเร็จ'); return }
     if(d.reset){ if(!confirm('ออกรหัสผ่านชั่วคราวให้ '+d.reset+' ?\nรหัสเดิมจะใช้ไม่ได้ทันที และผู้ใช้ต้องตั้งรหัสใหม่เมื่อเข้าครั้งแรก')) return;
@@ -980,13 +999,34 @@ async function adminUsers(){
       const rr=await api('/api/admin/users/'+encodeURIComponent(d.save),'PUT',body); say(tr,rr.status===200,rr.status===200?'บันทึกแล้ว':(rr.data?.error||'ไม่สำเร็จ')); }
   };
   $('#adm').onchange=e=>{const tr=e.target.closest('tr'); if(!tr) return;
-    if(e.target.name==='role'){ tr.querySelector('[name=team]').disabled=e.target.value==='CEO'; if(e.target.value==='CEO') tr.querySelector('[name=team]').value='' }
+    if(e.target.name==='role'){ const tl=teamless(e.target.value), ts=tr.querySelector('[name=team]'); if(tl){ts.disabled=true;ts.value=''} else if(tr.dataset.pend||!ts.value) ts.disabled=false }
     if(tr.dataset.pend&&(e.target.name==='role'||e.target.name==='team')){ const m=defMods(tr.querySelector('[name=role]').value,tr.querySelector('[name=team]').value); tr.querySelectorAll('[name=m]').forEach(c=>c.checked=m.includes(c.value)) } };
+}
+// ระยะที่ 7: แสดงข้อมูลก่อน/หลังแก้ไข (เฉพาะช่องที่เปลี่ยน; สร้างใหม่/ลบ แสดงทุกช่องที่มีค่า)
+const AUD_SKIP=['owner_id','seq','updated_at','updated_by','created_at','batch'];
+const audVal=v=>v==null||v===''?'—':Array.isArray(v)?v.join(' / '):typeof v==='object'?JSON.stringify(v):String(v);
+function auditDiff(a){
+  if(!a.before&&!a.after) return '';
+  const b=a.before||{}, f=a.after||{};
+  const keys=[...new Set([...Object.keys(b),...Object.keys(f)])].filter(k=>!AUD_SKIP.includes(k)&&JSON.stringify(b[k])!==JSON.stringify(f[k])&&!(a.before==null&&(f[k]==null||f[k]===''))&&!(a.after==null&&(b[k]==null||b[k]==='')));
+  if(!keys.length) return '';
+  const head=!a.before?'ข้อมูลที่สร้าง':!a.after?'ข้อมูลก่อนลบ':'ก่อน → หลัง ('+keys.length+' ช่อง)';
+  return `<details class="aud"><summary>${head}</summary><table><tr><th>ช่อง</th>${a.before?'<th>ก่อน</th>':''}${a.after?'<th>หลัง</th>':''}</tr>${keys.map(k=>`<tr><td>${esc(k)}</td>${a.before?`<td>${esc(audVal(b[k]))}</td>`:''}${a.after?`<td>${esc(audVal(f[k]))}</td>`:''}</tr>`).join('')}</table></details>`;
+}
+// ---------- ดีลที่ถูกลบ (กู้คืนได้ เฉพาะ Admin) ----------
+async function adminTrash(){
+  const r=await api('/api/admin/prospects/trash'); if(r.status!==200){$('#adm').innerHTML=`<div class="box err">${esc(r.data?.error||'เปิดไม่ได้')}</div>`;return}
+  const it=r.data.items||[];
+  $('#adm').innerHTML=`<div class="box"><b>ดีลที่ถูกลบ</b><p class="hint" style="margin:6px 0 0">ดีลที่ลบจากหน้า Prospect ถูกเก็บไว้ที่นี่พร้อมประวัติ กด “กู้คืน” เพื่อนำกลับด้วยรหัสและข้อมูลเดิม · ทุกการลบ/กู้คืนบันทึกใน Audit log พร้อมข้อมูลก่อนลบ · กู้คืนไม่ได้ถ้าบริษัทนี้มีทีมอื่นดูแลอยู่แล้ว หรือทีมถูกลบไปแล้ว</p></div><div id="trmsg"></div>
+  <div class="box"><div class="tbl"><table><tr><th>รหัส</th><th>บริษัท</th><th>ทีม · Sales</th><th>สถานะ</th><th>EST Premium</th><th>ลบเมื่อ · โดย</th><th></th></tr>${it.length?it.map(x=>`<tr><td>${esc(x.id)}</td><td><b>${esc(x.company)}</b><div class="hint">${esc(x.products||'')} · ${esc(x.status||'')}</div></td><td>${esc(x.team)} · ${esc(x.sales||'')}</td><td>${esc(x.stage||'')}</td><td>${thb(x.estPremium)}</td><td>${esc(x.deletedAt)}<div class="hint">${esc(x.deletedBy)}</div></td><td><button class="act" data-restore="${esc(x.id)}">กู้คืน</button></td></tr>`).join(''):'<tr><td colspan="7" class="hint">ไม่มีดีลที่ถูกลบ</td></tr>'}</table></div></div>`;
+  $('#adm').onclick=async e=>{const id=e.target.dataset.restore; if(!id) return; if(!confirm('กู้คืนดีล '+id+' ?')) return;
+    const rr=await api('/api/admin/prospects/'+encodeURIComponent(id)+'/restore','POST');
+    if(rr.status===200){admToast('กู้คืน '+id+' แล้ว'); adminTrash()} else $('#trmsg').innerHTML=`<div class="box err">${esc(rr.data?.error||'กู้คืนไม่สำเร็จ')}</div>`};
 }
 async function adminAudit(){
   const r=await api('/api/admin/audit');
-  $('#adm').innerHTML=(me.role==='CEO'?`<div class="box"><b>สำรองข้อมูล</b><div class="note">ดาวน์โหลดสำเนาข้อมูลงานทั้งหมด (ผู้ใช้ ทีม ดีล Budget ประวัติ Audit log) เป็นไฟล์ JSON ไม่รวมรหัสผ่าน ไฟล์นี้มีข้อมูลเบี้ยจริง เก็บในที่ปลอดภัย ห้ามส่งต่อหรืออัปโหลดขึ้นบริการภายนอก</div>
-    <button type="button" class="sec" id="bkDl">ดาวน์โหลดไฟล์สำรอง (JSON)</button> <span id="bkMsg" class="note"></span></div>`:'')+`<div class="box"><div class="tbl"><table><tr><th>เวลา</th><th>ผู้ใช้</th><th>การกระทำ</th><th>เป้าหมาย</th><th>ผล</th><th>รายละเอียด</th></tr>`+(r.data||[]).map(a=>`<tr><td>${esc(a.time)}</td><td>${esc(a.user)}</td><td>${esc(a.action)}</td><td>${esc(a.target)}</td><td><span class="tag ${a.result.startsWith('OK')?'OK':'DENIED'}">${esc(a.result)}</span></td><td>${esc(a.detail)}</td></tr>`).join('')+`</table></div></div>`;
+  $('#adm').innerHTML=(me.role==='CEO'||me.role==='Admin'?`<div class="box"><b>สำรองข้อมูล</b><div class="note">ดาวน์โหลดสำเนาข้อมูลงานทั้งหมด (ผู้ใช้ ทีม ดีล Budget ประวัติ Audit log) เป็นไฟล์ JSON ไม่รวมรหัสผ่าน ไฟล์นี้มีข้อมูลเบี้ยจริง เก็บในที่ปลอดภัย ห้ามส่งต่อหรืออัปโหลดขึ้นบริการภายนอก</div>
+    <button type="button" class="sec" id="bkDl">ดาวน์โหลดไฟล์สำรอง (JSON)</button> <span id="bkMsg" class="note"></span></div>`:'')+`<div class="box"><div class="tbl"><table><tr><th>เวลา</th><th>ผู้ใช้</th><th>การกระทำ</th><th>เป้าหมาย</th><th>ผล</th><th>รายละเอียด</th></tr>`+(r.data||[]).map(a=>`<tr><td>${esc(a.time)}</td><td>${esc(a.user)}</td><td>${esc(a.action)}</td><td>${esc(a.target)}</td><td><span class="tag ${a.result.startsWith('OK')?'OK':'DENIED'}">${esc(a.result)}</span></td><td>${esc(a.detail)}${auditDiff(a)}</td></tr>`).join('')+`</table></div></div>`;
   if($('#bkDl')) $('#bkDl').onclick=async()=>{
     const b=$('#bkDl'); b.disabled=true; $('#bkMsg').textContent='กำลังเตรียมไฟล์…';
     try{

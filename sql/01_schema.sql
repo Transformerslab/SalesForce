@@ -19,7 +19,7 @@ create table if not exists public.profiles (
   id           uuid primary key references auth.users(id) on delete cascade,
   username     text not null,
   name         text not null,
-  role         text not null default 'Member' check (role in ('CEO','Manager','Member')),
+  role         text not null default 'Member',
   team         text references public.teams(name) on update cascade on delete restrict,
   modules      text[] not null default '{}',
   active       boolean not null default false,
@@ -47,6 +47,15 @@ create table if not exists public.audit_log (
   detail  text not null default ''
 );
 create index if not exists audit_log_at_idx on public.audit_log (at desc);
+
+-- ระยะที่ 7: บทบาท Admin / Senior Manager + ทีมขึ้นกับ Senior Manager + audit แสดงข้อมูลก่อน/หลังแก้ไข (รันซ้ำได้)
+-- บทบาท: Admin (จัดการผู้ใช้ เห็นทุกทีม ไม่แก้ Budget) / CEO / Senior Manager (ดูแลหลายทีม) / Manager (1 ทีม) / Member (= Sales)
+alter table public.profiles drop constraint if exists profiles_role_check;
+alter table public.profiles add constraint profiles_role_check check (role in ('Admin', 'CEO', 'Senior Manager', 'Manager', 'Member'));
+-- Senior Manager ผู้ดูแลทีม (1 SM ดูแลได้หลายทีม = หลาย Manager / 1 ทีมขึ้นกับ SM ได้ 1 คน จึงรวมยอดตามโครงสร้างได้โดยไม่นับซ้ำ)
+alter table public.teams add column if not exists sm_id uuid references public.profiles(id) on delete set null;
+alter table public.audit_log add column if not exists before jsonb;
+alter table public.audit_log add column if not exists after jsonb;
 
 alter table public.teams     enable row level security;
 alter table public.profiles  enable row level security;

@@ -36,7 +36,7 @@ begin
         'refs', public._team_refs(t.name), 'canDelete', public._team_ref_total(t.name) = 0) order by t.ord, t.name) from public.teams t), '[]'::jsonb),
     'moves', '[]'::jsonb, 'history', '[]'::jsonb,
     'candidates', coalesce((select jsonb_agg(jsonb_build_object('id', x.username, 'name', x.name, 'role', x.role, 'team', x.team) order by x.username)
-                             from public.profiles x where x.role <> 'CEO' and not x.pending and x.active and x.team is not null), '[]'::jsonb));
+                             from public.profiles x where not public._teamless(x.role) and not x.pending and x.active and x.team is not null), '[]'::jsonb));
 end $$;
 
 create or replace function public.api_admin_create_team(b jsonb) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
