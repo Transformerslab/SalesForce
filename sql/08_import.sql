@@ -232,6 +232,7 @@ declare
   old public.prospects; m_sales text; m_owner uuid; v_quot text[]; i int; mi int;
   last_team text := ''; last_prod text := ''; last_member text := ''; labels text[]; vals jsonb; tm text; prod_t text; mem_t text; biz_raw text; biz text;
   nums numeric[]; bad boolean; dv numeric; seen_keys text[] := '{}'; arr numeric[]; av numeric; diff numeric; u0 jsonb; tmr public.teams; o jsonb;
+  dh record; fh jsonb; cn text; dhist text; co_seen jsonb := '{}'; dup_blocked int := 0;
   cur_arr numeric[]; cur_val numeric; has_data boolean; ex_found boolean; is_upd boolean; ok_member boolean; prod_list text[] := array['Group EB','CO-OP','IL','Family Club'];
 begin
   dup_mode := case when r->>'dupMode' in ('update', 'reject') then r->>'dupMode' else 'skip' end;
@@ -424,8 +425,42 @@ begin
         updp := updp || jsonb_build_array(np || jsonb_build_object('id', old.id, 'sales', m_sales, 'ownerId', m_owner));
         continue;
       end if;
+      -- กฎบล็อกบริษัทซ้ำข้ามทีม (เหมือนหน้าจอเพิ่มดีล): บริษัทเดียวกันอยู่กับทีมอื่นและดีลนั้นยังไม่ Lose (0%) -> นำเข้าไม่ได้
+      -- ตรวจทั้งดีลที่มีอยู่แล้ว และแถวก่อนหน้าในไฟล์เดียวกัน / ทีมเดียวกันหรือดีลที่ Lose แล้ว = เตือน และบันทึกในประวัติดีลว่ารับทราบ
+      -- ทีมอื่นเห็นเฉพาะ ทีม ผู้ดูแล สถานะ (เท่ากับที่หน้าจอเพิ่มดีลแสดง)
+      select d.team, d.sales, d.probability into dh from public._dup_find(t->>'company', '', '', null) d
+        where d.team <> t->>'team' and d.probability <> 0 order by d.seq limit 1;
+      if found then
+        dup_blocked := dup_blocked + 1; err_total := err_total + 1;
+        errs := public._imp_err(errs, (t->>'row')::int, 'บริษัทนี้มีดีลของทีม ' || dh.team || ' (ผู้ดูแล ' || dh.sales || ', สถานะ ' || public._stage(dh.probability)
+                                || ') ที่ยังไม่ Lose — นำเข้าไม่ได้ (กฎบริษัทซ้ำข้ามทีม)');
+        continue;
+      end if;
+      cn := public._norm_co(t->>'company');
+      if char_length(cn) >= 3 then
+        select e into fh from jsonb_array_elements(coalesce(co_seen->cn, '[]')) e where e->>'team' <> t->>'team' and (e->>'prob')::numeric <> 0 limit 1;
+        if found then
+          dup_blocked := dup_blocked + 1; err_total := err_total + 1;
+          errs := public._imp_err(errs, (t->>'row')::int, 'ซ้ำกับแถว ' || (fh->>'row') || ' ในไฟล์นี้ (ทีม ' || (fh->>'team') || ') ที่ยังไม่ Lose — นำเข้าไม่ได้ (กฎบริษัทซ้ำข้ามทีม)');
+          continue;
+        end if;
+        select string_agg(x, '; ' order by n) into dhist from (
+          select x, row_number() over (order by g, sq) n from (
+            select 1 g, d.seq sq, d.team || ' (' || d.sales || ')' x from public._dup_find(t->>'company', '', '', null) d
+            union all select 2, o2, (e->>'team') || ' (' || (e->>'sales') || ')' from jsonb_array_elements(coalesce(co_seen->cn, '[]')) with ordinality a(e, o2)) z) z2
+          where n <= 5;
+        if dhist is not null then
+          wl := public._imp_w(wl, 'dup_company', 'บริษัทซ้ำกับดีลของทีมเดียวกันหรือดีลที่ Lose แล้ว — นำเข้าได้ (บันทึกในประวัติดีลว่ารับทราบ)', (t->>'row')::int);
+          np := np || jsonb_build_object('dupHist', 'นำเข้าโดยรับทราบว่าบริษัทซ้ำกับรายการที่มีอยู่: ' || dhist);
+        end if;
+        co_seen := co_seen || jsonb_build_object(cn, coalesce(co_seen->cn, '[]') || jsonb_build_array(jsonb_build_object('row', t->'row', 'team', t->'team', 'prob', t->'prob', 'sales', np->'sales')));
+      end if;
       newp := newp || jsonb_build_array(np);
     end loop;
+    if dup_blocked > 0 then
+      fixw := fixw || jsonb_build_array(jsonb_build_object('code', 'dup_blocked', 'message', 'บริษัทซ้ำกับดีลของทีมอื่นที่ยังไม่ Lose ' || dup_blocked || ' แถว — นำเข้าไม่ได้ (กฎบริษัทซ้ำข้ามทีม เหมือนหน้าจอเพิ่มดีล) ดูรายการในแถวที่อ่านไม่ผ่าน',
+                                                         'count', dup_blocked, 'rows', '[]'::jsonb));
+    end if;
     if dup_rejected > 0 then blocking := blocking || ('โหมด "ปฏิเสธ": พบดีลซ้ำ ' || dup_rejected || ' แถว — เปลี่ยนเป็น ข้าม/อัปเดต หรือแก้ไฟล์ก่อน'); end if;
     if in_file_dup > 0 then
       fixw := fixw || jsonb_build_array(jsonb_build_object('code', 'dup_in_file', 'message', 'พบ ' || in_file_dup || ' กลุ่มดีลที่ซ้ำกันภายในไฟล์เอง (บริษัท+ทีม+Product+Status+Eff. Date เหมือนกัน) — นำเข้าตามที่มีในไฟล์',
@@ -566,7 +601,7 @@ begin
   end if;
   return jsonb_build_object('kind', v_kind, 'dupMode', dup_mode, 'metric', metric, 'year', yr, 'blocking', to_jsonb(blocking),
     'read', n_read, 'valid', n_valid, 'errTotal', err_total, 'errors', errs, 'fixw', fixw, 'wl', wl, 'mismatch', to_jsonb(mismatch),
-    'dupExisting', dup_existing, 'dupSkipped', dup_skipped, 'inFileDup', in_file_dup, 'insAuto', ins_auto,
+    'dupExisting', dup_existing, 'dupBlocked', dup_blocked, 'dupSkipped', dup_skipped, 'inFileDup', in_file_dup, 'insAuto', ins_auto,
     'byTeam', by_team, 'byProduct', by_prod, 'byStatus', by_status, 'byProb', by_prob,
     'unresIns', unres_ins, 'unresOwn', unres_own, 'newIns', to_jsonb(new_ins), 'newOwners', newown, 'newP', newp, 'updP', updp, 'ops', ops);
 end $$;
@@ -698,6 +733,7 @@ begin
               (e->>'members')::int, (e->>'est')::numeric, (e->>'comm')::numeric, v_quot, (e->>'prob')::numeric, e->>'remark', e->>'insurer',
               'นำเข้า #' || bid, stamp, bid);
       insert into public.prospect_history(prospect_id, at, usr, text) values (v_id, stamp, u.name, 'นำเข้าจาก Excel (batch #' || bid || ')');
+      if e->>'dupHist' is not null then insert into public.prospect_history(prospect_id, at, usr, text) values (v_id, stamp, u.name, e->>'dupHist'); end if;
       added_ids := added_ids || v_id; added := added + 1;
     end loop;
     for e in select x from jsonb_array_elements(cx->'updP') x loop
@@ -755,7 +791,8 @@ begin
             new_users, new_ins, added_ids, old_rows, hist_ids, info);
   end if;
   perform public._log(u.username, 'IMPORT_COMMIT', p_file, 'OK', 'batch #' || bid || ' ' || (cx->>'kind') || ': เพิ่ม ' || added || ' อัปเดต ' || updated || ' ข้าม ' || (cx->>'dupSkipped')
-                      || '; ผู้ใช้ใหม่ ' || cardinality(new_users) || '; บริษัทประกันใหม่ ' || cardinality(new_ins));
+                      || '; ผู้ใช้ใหม่ ' || cardinality(new_users) || '; บริษัทประกันใหม่ ' || cardinality(new_ins)
+                      || case when coalesce((cx->>'dupBlocked')::int, 0) > 0 then '; บล็อกบริษัทซ้ำข้ามทีม ' || (cx->>'dupBlocked') || ' แถว' else '' end);
   return jsonb_build_object('batchId', case when changed then bid end, 'added', added, 'updated', updated, 'skipped', (cx->>'dupSkipped')::int,
     'rejected', (cx->>'errTotal')::int, 'newUsers', cardinality(new_users), 'newInsurers', to_jsonb(new_ins),
     'fileSummary', jsonb_build_object('team', cx->'byTeam', 'product', cx->'byProduct', 'status', cx->'byStatus', 'probability', cx->'byProb'));

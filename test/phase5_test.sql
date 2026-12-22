@@ -320,6 +320,34 @@ begin
   reset role;
   perform t.ok(x = '{"removed":4,"restored":0}', 'Actual: ย้อน batch');
 
+  -- ===== กฎบริษัทซ้ำข้ามทีม (เหมือนหน้าจอเพิ่มดีล) =====
+  perform t.x($q$insert into public.prospects(id, seq, team, month, company, products, status, sales, owner_id, probability, updated_by, updated_at)
+                 select v.id, v.seq, v.team, '1', v.co, 'IL', 'New Business', p.name, p.id, v.prob, 'ทดสอบ', now() - interval '1 day'
+                 from (values ('P5D1', 990101, 'T5B', 'บริษัท บล็อกทาร์เก็ต จำกัด', 0.5), ('P5D2', 990102, 'T5B', 'Lost Dup Co', 0), ('P5D3', 990103, 'T5A', 'Same Team Dup Co', 0.75)) v(id, seq, team, co, prob)
+                 join public.profiles p on p.username = case when v.team = 'T5B' then 'p5b1' else 'p5a2' end$q$);
+  sh := $j${"hdr":true,"rows":[
+    [2, {"A":"T5A","B":"บล็อกทาร์เก็ต","C":"IL","D":"New Business","E":"P5 Sale One","J":0.5}],
+    [3, {"A":"T5A","B":"Lost Dup Co., Ltd.","C":"IL","D":"New Business","E":"P5 Sale One","J":0.25}],
+    [4, {"A":"T5A","B":"Same Team Dup Co","C":"CO-OP","D":"New Business","E":"P5 Sale One","J":0.25}],
+    [5, {"A":"T5A","B":"InFile Dup Co","C":"IL","D":"New Business","E":"P5 Sale One","J":0.5}],
+    [6, {"A":"T5B","B":"บริษัท InFile Dup Co จำกัด","C":"IL","D":"New Business","E":"P5 Sale B","J":0.25}],
+    [7, {"A":"T5A","B":"InFile Lost Co","C":"IL","D":"New Business","E":"P5 Sale One","J":0}],
+    [8, {"A":"T5B","B":"InFile Lost Co","C":"IL","D":"New Business","E":"P5 Sale B","J":0.75}],
+    [9, {"A":"T5B","B":"บล็อกทาร์เก็ต","C":"IL","D":"Renew Business","E":"P5 Sale B","J":0.5}]
+  ]}$j$;
+  x := t.imp('p5ceo', 'analyze', rp, sh);
+  perform t.ok(x->'errors'->'items' = $j$[{"row":2,"message":"บริษัทนี้มีดีลของทีม T5B (ผู้ดูแล P5 Sale B, สถานะ Quotation / Compare) ที่ยังไม่ Lose — นำเข้าไม่ได้ (กฎบริษัทซ้ำข้ามทีม)"},{"row":6,"message":"ซ้ำกับแถว 5 ในไฟล์นี้ (ทีม T5A) ที่ยังไม่ Lose — นำเข้าไม่ได้ (กฎบริษัทซ้ำข้ามทีม)"}]$j$,
+               'บริษัทซ้ำข้ามทีม: บล็อกดีลที่มีอยู่ (ตัดคำนำหน้า/ท้าย) และแถวก่อนหน้าในไฟล์');
+  perform t.ok(t.has(x->'blocking', 'มี 2 แถวที่อ่านไม่ผ่าน') and x->'warnings' @> '[{"code":"dup_blocked","count":2}]', 'บริษัทซ้ำข้ามทีม: บล็อกจนกว่าจะเลือกข้ามแถวที่ผิด');
+  perform t.ok(x->'warnings' @> '[{"code":"dup_company","count":4,"rows":[3,4,8,9]}]' and x->'counts'->>'toAdd' = '6', 'ทีมเดียวกัน / ดีลที่ Lose แล้ว = เตือนแต่นำเข้าได้');
+  x := t.imp('p5ceo', 'commit', rp || '{"skipErrors":true,"confirm":true}', sh);
+  perform t.ok(x->>'added' = '6' and x->>'rejected' = '2' and t.q($q$select count(*) from public.prospects where company in ('บล็อกทาร์เก็ต', 'บริษัท InFile Dup Co จำกัด') and team = 'T5A' or company = 'บริษัท InFile Dup Co จำกัด'$q$) = '0',
+               'บริษัทซ้ำข้ามทีม: แถวที่ถูกบล็อกไม่ถูกนำเข้า');
+  perform t.ok(t.audit_last('IMPORT_COMMIT') like '%; บล็อกบริษัทซ้ำข้ามทีม 2 แถว', 'audit: จำนวนแถวที่ถูกบล็อก');
+  perform t.ok(t.last_ph((t.p5('Lost Dup Co., Ltd.')).id) = 'P5 CEO: นำเข้าโดยรับทราบว่าบริษัทซ้ำกับรายการที่มีอยู่: T5B (P5 Sale B)'
+               and t.last_ph((select id from public.prospects where company = 'InFile Lost Co' and team = 'T5B')) = 'P5 CEO: นำเข้าโดยรับทราบว่าบริษัทซ้ำกับรายการที่มีอยู่: T5A (P5 Sale One)', 'ประวัติดีล: รับทราบว่าบริษัทซ้ำ');
+  perform t.ok(t.q($q$select count(*) from public.prospects where company = 'บล็อกทาร์เก็ต' and team = 'T5B'$q$) = '1', 'ทีมที่ถือบริษัทอยู่นำเข้าได้ (ทีมเดียวกัน = เตือน)');
+
   -- ===== ล้างดีลตัวอย่าง =====
   perform t.x($q$insert into public.prospects(id, seq, team, month, company, products, status, sales, owner_id, probability)
                  select 'P5S1', 990001, 'T5A', '1', 'Sample Co', 'IL', 'New Business', 'x', id, 0 from public.profiles where username = 'p5a1'$q$);
