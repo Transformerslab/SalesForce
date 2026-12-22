@@ -48,7 +48,83 @@
     return new Response(data.csv, { status: 200, headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="' + (data.filename || 'export.csv') + '"' } });
   }
 
-  // ตารางเส้นทาง: [method, regex, handler(match, body, query)]  query = พารามิเตอร์หลัง ? เป็น object
+  // ---- นำเข้า Excel (ระยะที่ 5): ไฟล์ถูกอ่านในเบราว์เซอร์นี้เท่านั้น (web/xlsx-local.js) ไม่ถูกอัปโหลด ----
+  // เก็บไฟล์ที่อ่านแล้วไว้ในหน่วยความจำของแท็บนี้ (สูงสุด 3 ไฟล์ / 30 นาที) ส่งเฉพาะค่าของคอลัมน์ที่แมปไปให้ฐานข้อมูลตรวจและนำเข้า
+  const IMP = new Map();
+  const impGc = () => { for (const [k, v] of IMP) if (Date.now() - v.created > 30 * 60000) IMP.delete(k); };
+  const impGone = () => json(404, { error: 'เซสชันนำเข้าหมดอายุหรือไม่พบ — อัปโหลดไฟล์ใหม่' });
+  async function impSheet(s, name) {
+    if (!s.cache.has(name)) {
+      const meta = s.wbk.sheets.find(x => x.name === name);
+      try { s.cache.set(name, await window.SFXlsx.readSheet(s.wbk, meta.path)); } catch (e) { s.cache.set(name, null); }
+    }
+    return s.cache.get(name);
+  }
+  async function impPayload(s, r) {
+    if (!r || !s.wbk.sheets.some(x => x.name === r.sheet)) return null;
+    const sh = await impSheet(s, r.sheet);
+    return sh ? window.SFXlsx.extract(sh, r.headerRow, r.mapping) : { error: true };
+  }
+  async function impUpload(init) {
+    impGc();
+    let fname = 'file.xlsx';
+    try { fname = decodeURIComponent(new Headers(init && init.headers).get('X-File-Name') || fname); } catch (e) { /* ใช้ชื่อเดิม */ }
+    fname = Array.from(fname).filter(ch => !/[\u0000-\u001f\u007f-\u009f]/.test(ch)).join('');
+    if (fname.length > 120) fname = fname.slice(-120);
+    if (!/\.xlsx$/i.test(fname)) return json(400, { error: 'รองรับเฉพาะไฟล์ .xlsx' });
+    const buf = init && init.body instanceof ArrayBuffer ? init.body : null;
+    if (!buf) return json(400, { error: 'ไม่พบไฟล์' });
+    if (buf.byteLength > 15000000) return json(413, { error: 'ไฟล์ใหญ่เกิน 15 MB' });
+    let wbk;
+    try { wbk = await window.SFXlsx.open(buf); } catch (e) {
+      const r = await rpc('api_admin_import_event', { b: { event: 'reject', fileName: fname, reason: e && e.xlsx ? e.message : 'โครงสร้างไฟล์ผิดปกติ' } });
+      if (r.status !== 200) return r;
+      return json(400, { error: 'อ่านไฟล์ไม่ได้: ไม่ใช่ไฟล์ Excel (.xlsx) ที่ถูกต้อง — ไม่มีข้อมูลถูกเปลี่ยน' });
+    }
+    const s = { fileName: fname, wbk, cache: new Map(), created: Date.now() };
+    const sheets = [];
+    for (const x of wbk.sheets) {
+      const sh = await impSheet(s, x.name);
+      if (!sh) { sheets.push({ name: x.name, rows: 0, cols: 0, kindGuess: null, error: 'อ่าน Sheet นี้ไม่ได้' }); continue; }
+      const kg = window.SFXlsx.guessHeaderRow(sh, 'prospect') > 0 ? 'prospect' : window.SFXlsx.guessHeaderRow(sh, 'budget') > 0 ? 'budget' : null;
+      sheets.push({ name: x.name, rows: sh.maxRow, cols: sh.maxCol, kindGuess: kg, error: null });
+    }
+    const r = await rpc('api_admin_import_event', { b: { event: 'upload', fileName: fname, sheets: wbk.sheets.length, kb: Math.floor(buf.byteLength / 1024) } });
+    if (r.status !== 200) return r;   // ไม่มีสิทธิ์ ฯลฯ: ทิ้งไฟล์ที่อ่านแล้ว
+    const mine = Array.from(IMP.entries()).sort((a, b) => a[1].created - b[1].created);
+    if (mine.length >= 3) IMP.delete(mine[0][0]);
+    const sid = Array.from(crypto.getRandomValues(new Uint8Array(16))).map(b => b.toString(16).padStart(2, '0')).join('');
+    IMP.set(sid, s);
+    return json(200, { sessionId: sid, fileName: fname, sheets });
+  }
+  async function impSheetView(sid, q) {
+    impGc(); const s = IMP.get(sid); if (!s) return impGone();
+    const name = q.name || '', kind = q.kind === 'budget' ? 'budget' : 'prospect';
+    if (!s.wbk.sheets.some(x => x.name === name)) return json(400, { error: 'ไม่พบ Sheet' });
+    const sh = await impSheet(s, name); if (!sh) return json(400, { error: 'อ่าน Sheet นี้ไม่ได้' });
+    const h0 = /^\s*[+-]?\d+\s*$/.test(q.headerRow || '') ? parseInt(q.headerRow, 10) : NaN;
+    const hr = h0 > 0 ? h0 : window.SFXlsx.guessHeaderRow(sh, kind);
+    const pv = window.SFXlsx.preview(sh, hr);
+    return json(200, { name, headerRow: hr, guessed: isNaN(h0), totalRows: sh.maxRow, columns: pv.columns, preview: pv.preview, suggest: window.SFXlsx.suggestMap(sh, hr, kind) });
+  }
+  async function impAnalyze(sid, b) {
+    impGc(); const s = IMP.get(sid); if (!s) return impGone();
+    return rpc('api_admin_import_analyze', { r: b || {}, sh: await impPayload(s, b) });
+  }
+  async function impCommit(sid, b) {
+    impGc(); const s = IMP.get(sid); if (!s) return impGone();
+    if (!b || b.confirm !== true) return json(400, { error: 'ต้องกดยืนยันก่อนนำเข้า' });
+    const r = await rpc('api_admin_import_commit', { r: b, sh: await impPayload(s, b), p_file: s.fileName });
+    if (r.status === 200) IMP.delete(sid);   // นำเข้าเสร็จ: ทิ้งไฟล์ที่อ่านไว้
+    return r;
+  }
+  async function impCancel(sid) {
+    impGc(); const s = IMP.get(sid); if (!s) return impGone();
+    IMP.delete(sid);
+    return rpc('api_admin_import_event', { b: { event: 'cancel', fileName: s.fileName } });
+  }
+
+  // ตารางเส้นทาง: [method, regex, handler(match, body, query, init)]  query = พารามิเตอร์หลัง ? เป็น object
   const routes = [
     ['GET', /^\/api\/demo-users$/, async () => json(200, [])],
     ['GET', /^\/api\/me$/, async () => (await needSession()) ? rpc('api_me') : json(401, { error: 'กรุณาเข้าสู่ระบบ' })],
@@ -89,6 +165,15 @@
     ['POST', /^\/api\/admin\/teams\/([^/]+)\/manager$/, (m, b) => rpc('api_admin_team_manager', { p_id: dec(m[1]), b: b || {} })],
     ['POST', /^\/api\/admin\/users\/([^/]+)\/transfer-deals$/, (m, b) => rpc('api_admin_transfer_deals', { p_id: dec(m[1]), b: b || {} })],
     ['GET', /^\/api\/admin\/audit$/, () => rpc('api_admin_audit')],
+    // ---- นำเข้า Excel (ระยะที่ 5) ----
+    ['POST', /^\/api\/admin\/import\/upload$/, (m, b, q, init) => impUpload(init)],
+    ['GET', /^\/api\/admin\/import\/batches$/, () => rpc('api_admin_import_batches')],
+    ['POST', /^\/api\/admin\/import\/clear-sample-prospects$/, () => rpc('api_admin_import_clear_sample')],
+    ['POST', /^\/api\/admin\/import\/batches\/(\d+)\/rollback$/, (m) => rpc('api_admin_import_rollback', { p_id: +m[1] })],
+    ['GET', /^\/api\/admin\/import\/([0-9a-f]{32})\/sheet$/, (m, b, q) => impSheetView(m[1], q)],
+    ['POST', /^\/api\/admin\/import\/([0-9a-f]{32})\/analyze$/, (m, b) => impAnalyze(m[1], b)],
+    ['POST', /^\/api\/admin\/import\/([0-9a-f]{32})\/commit$/, (m, b) => impCommit(m[1], b)],
+    ['DELETE', /^\/api\/admin\/import\/([0-9a-f]{32})$/, (m) => impCancel(m[1])],
     // ---- Prospect (ระยะที่ 2) ----
     ['GET', /^\/api\/prospects\/meta$/, () => rpc('api_prospects_meta')],
     ['GET', /^\/api\/prospects\/today$/, () => rpc('api_prospects_today')],
@@ -127,7 +212,7 @@
         const m = path.match(re);
         if (!m) continue;
         if (!PUBLIC.some(p => p.test(path)) && !(await needSession())) return json(401, { error: 'กรุณาเข้าสู่ระบบ' });
-        return await h(m, body, query);
+        return await h(m, body, query, init);
       }
       return notYet();
     } catch (e) {

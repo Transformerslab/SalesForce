@@ -198,6 +198,7 @@ details.more{grid-column:1/-1;border:1px dashed #c5d0e4;border-radius:10px;paddi
 
 <script src="vendor/supabase.js"></script>
 <script src="config.js"></script>
+<script src="xlsx-local.js"></script>
 <script src="adapter.js"></script>
 <script>
 const $ = s => document.querySelector(s);
@@ -1028,7 +1029,7 @@ async function iwLoadSheet(){const r=await api(`/api/admin/import/${IW.sid}/shee
 function iwRender(){
   const S=IW, rep=S.report, st=S.step;
   const stepper=`<div class="tabs" style="flex-wrap:wrap">${IW_STEPS.map((l,i)=>`<button type="button" disabled class="${st===i+1?'on':''}">${i+1}. ${l}</button>`).join('')}</div>`;
-  const note=`<p class="hint">ไฟล์ประมวลผลบนเซิร์ฟเวอร์เครื่องนี้เท่านั้น (ในหน่วยความจำ ไม่ถูกส่งออกนอกเครื่อง) และจะถูกทิ้งทันทีเมื่อนำเข้าเสร็จหรือยกเลิก · ขั้น 1–7 เป็นการตรวจเท่านั้น (ไม่เขียนข้อมูลจริง) · ขั้น 8 นำเข้า “ทั้งหมดหรือไม่เลย”</p>`;
+  const note=`<p class="hint">ไฟล์ถูกอ่านในเบราว์เซอร์นี้เท่านั้น (ไม่อัปโหลดไฟล์ ส่งเฉพาะค่าของคอลัมน์ที่เลือกไปตรวจ/บันทึก) และจะถูกทิ้งทันทีเมื่อนำเข้าเสร็จหรือยกเลิก · ขั้น 1–7 เป็นการตรวจเท่านั้น (ไม่เขียนข้อมูลจริง) · ขั้น 8 นำเข้า “ทั้งหมดหรือไม่เลย”</p>`;
   const busy=S.busy?'<div class="hint">กำลังประมวลผล…</div>':'';
   let body='';
   const nav=(back,next,nextLabel,nextOk=true)=>`<div style="margin-top:12px;display:flex;gap:8px"><button data-iw="cancel">ยกเลิกและทิ้งไฟล์</button>${back?'<button data-iw="back">‹ ย้อนกลับ</button>':''}${next?`<button class="act" data-iw="next" ${nextOk&&!S.busy?'':'disabled'}>${nextLabel||'ถัดไป ›'}</button>`:''}</div>`;
@@ -1070,7 +1071,7 @@ function iwRender(){
     const r=S.result;
     body=`<div class="box" style="border-color:#2e9d5b"><h3>9) ผลลัพธ์</h3>${r.batchId?`<p>นำเข้าสำเร็จ — batch <b>#${r.batchId}</b></p>`:'<p>ไม่มีข้อมูลใหม่ที่ต้องนำเข้า (ไม่มีอะไรเปลี่ยน)</p>'}
      <table><tr><td>เพิ่มใหม่</td><td><b>${r.added}</b></td></tr><tr><td>อัปเดต</td><td><b>${r.updated}</b></td></tr><tr><td>ข้าม (ซ้ำ)</td><td><b>${r.skipped}</b></td></tr><tr><td>แถวที่ข้ามเพราะอ่านไม่ผ่าน</td><td><b>${r.rejected}</b></td></tr>${r.newUsers?`<tr><td>บัญชีรอเปิดใช้ที่สร้างใหม่</td><td><b>${r.newUsers}</b> (ไปเปิดใช้/จับคู่ได้ที่แท็บ ผู้ใช้และสิทธิ์)</td></tr>`:''}${(r.newInsurers||[]).length?`<tr><td>ชื่อบริษัทประกันใหม่</td><td>${r.newInsurers.length}</td></tr>`:''}</table>
-     <p class="hint">ไฟล์ต้นฉบับถูกทิ้งจากเซิร์ฟเวอร์แล้ว</p>
+     <p class="hint">ไฟล์ต้นฉบับถูกทิ้งจากเบราว์เซอร์แล้ว (ไม่เคยถูกอัปโหลด)</p>
      <div style="display:flex;gap:8px;margin-top:8px">${r.batchId?`<button data-rb="${r.batchId}">ย้อนการนำเข้าครั้งนี้</button>`:''}<button class="act" data-iw="again">นำเข้าไฟล์อื่น</button></div><div id="iwErr" class="err"></div></div>`;
   }
   $('#adm').innerHTML=stepper+body;

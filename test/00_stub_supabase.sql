@@ -6,6 +6,8 @@ create table auth.users (
   id uuid primary key default gen_random_uuid(),
   email text unique,
   encrypted_password text,
+  instance_id uuid, aud text, role text, email_confirmed_at timestamptz, raw_app_meta_data jsonb default '{}'::jsonb,
+  confirmation_token text, recovery_token text, email_change_token_new text, email_change text,
   raw_user_meta_data jsonb default '{}'::jsonb,
   created_at timestamptz default now(),
   updated_at timestamptz default now()
