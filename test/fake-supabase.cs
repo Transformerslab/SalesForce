@@ -17,7 +17,8 @@ using Npgsql;
 var webDir = args.Length > 0 ? args[0] : "web";
 var secret = args.Length > 1 ? args[1] : "test-secret-test-secret-test-secret-1234";
 var port = args.Length > 2 ? args[2] : "54400";
-var cs = "Host=127.0.0.1;Port=54329;Username=postgres;Database=sf";
+var cs = $"Host=127.0.0.1;Port=54329;Username=postgres;Database={Environment.GetEnvironmentVariable("SF_DB") ?? "sf"}";
+var rest = Environment.GetEnvironmentVariable("SF_REST") ?? "http://127.0.0.1:3000";
 var http = new HttpClient();
 var builder = WebApplication.CreateBuilder();
 builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
@@ -49,7 +50,7 @@ app.MapGet("/config.js", () => Results.Text($"window.SF_CONFIG={{url:'http://127
 
 app.Map("/rest/v1/{**p}", async (HttpContext c, string p) =>
 {
-    var req = new HttpRequestMessage(new HttpMethod(c.Request.Method), "http://127.0.0.1:3000/" + p + c.Request.QueryString);
+    var req = new HttpRequestMessage(new HttpMethod(c.Request.Method), rest + "/" + p + c.Request.QueryString);
     if (c.Request.ContentLength > 0 || c.Request.Headers.ContainsKey("Transfer-Encoding"))
     {
         var ms = new MemoryStream(); await c.Request.Body.CopyToAsync(ms); req.Content = new ByteArrayContent(ms.ToArray());
