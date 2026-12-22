@@ -3,21 +3,21 @@ do $$
 declare x jsonb; d jsonb; tb text; n int;
 begin
   reset role;
-  perform t.user2('p6ceo', 'P6 CEO', 'CEO', null, '{budget,prospect,admin}');
-  perform t.user2('p6ceo2', 'P6 CEO NoAdmin', 'CEO', null, '{budget,prospect}');
-  perform t.user2('p6mgr', 'P6 Manager', 'Manager', (select name from public.teams where active order by ord limit 1), '{budget,prospect,admin}');
+  perform t.user2('p6ceo', 'P6 Admin', 'Admin', null, '{budget,prospect,admin}');
+  perform t.user2('p6ceo2', 'P6 VP Adm', 'VP', null, '{budget,prospect,admin}');
+  perform t.user2('p6mgr', 'P6 Manager', 'M', (select name from public.teams where active order by ord limit 1), '{budget,prospect,admin}');
 
   -- สิทธิ์
   perform t.as_user('p6mgr');
-  perform t.denied('select public.api_admin_backup()', 403, 'สำรองข้อมูล: Manager ที่มีสิทธิ์ admin ใช้ไม่ได้ (เฉพาะ CEO)');
+  perform t.denied('select public.api_admin_backup()', 403, 'สำรองข้อมูล: Manager ที่มีสิทธิ์ admin ใช้ไม่ได้ (เฉพาะ Admin)');
   reset role;
-  perform t.ok(t.audit_last('BACKUP') = '- | DENIED | เฉพาะ CEO/Admin', 'สำรองข้อมูล: audit DENIED');
+  perform t.ok(t.audit_last('BACKUP') = '- | DENIED | เฉพาะ Admin', 'สำรองข้อมูล: audit DENIED');
   perform t.as_user('p6ceo2');
-  perform t.denied('select public.api_admin_backup()', 403, 'สำรองข้อมูล: CEO ที่ไม่มีสิทธิ์ admin ใช้ไม่ได้');
+  perform t.denied('select public.api_admin_backup()', 403, 'สำรองข้อมูล: VP ใช้ไม่ได้แม้มีสิทธิ์ admin');
   perform t.as_user(null);
   perform t.fails('select public.api_admin_backup()', '42501', 'สำรองข้อมูล: ยังไม่ล็อกอิน (anon) เรียกไม่ได้');
 
-  -- CEO
+  -- Admin
   perform t.as_user('p6ceo');
   x := public.api_admin_backup();
   reset role;

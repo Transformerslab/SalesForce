@@ -21,7 +21,9 @@
 - นำเข้า Excel: `api_admin_import_analyze` / `api_admin_import_commit` รับ `sh` = ข้อมูล Sheet ที่เบราว์เซอร์สกัดแล้ว (รูปแบบอยู่ที่หัวไฟล์ `08_import.sql`) ห้ามเปลี่ยนให้รับไฟล์ทั้งไฟล์ ตัวนำเข้าสร้างบัญชีรอเปิดใช้ด้วยการเพิ่มแถวใน `auth.users` และตั้ง `sf.placeholder = 1` ชั่วคราว ทริกเกอร์ `_on_auth_user_created` (ฉบับล่าสุดอยู่ใน `08_import.sql`) จึงสร้างโปรไฟล์ที่ไม่ต้องรออนุมัติ ถ้าแก้ทริกเกอร์ต้องคงกรณีนี้ไว้
 - หน้าเว็บ: โค้ดอยู่ใน `web/app.js` (ไม่ใช่ใน `index.html`) เพราะ CSP ห้ามสคริปต์ inline และ handler แบบ `onclick="..."` ถ้าสร้าง HTML ด้วย template string ให้ผูก event ด้วย `.onclick = ...` หลังใส่ HTML เท่านั้น
 - สำรองข้อมูล: ตารางใหม่ใน `public` ต้องเพิ่มใน `api_admin_backup` (`09_backup.sql`) ชุดทดสอบระยะที่ 6 ตรวจว่าครบ
-- **บทบาท (ระยะที่ 7):** Admin / CEO / Senior Manager (ไม่สังกัดทีม) / Manager / Member (= Sales) ใช้ตัวช่วยใน `02_core.sql`: `_sees_all(u)` (CEO, Admin), `_teamless(role)`, `_senior_role(role)` (แต่งตั้งได้เฉพาะ Admin), `_scope_teams(u)` (ทีมในความรับผิดชอบ; Senior Manager = ทีมที่ `teams.sm_id` = ตัวเอง) ห้ามเขียน `u.role = 'CEO'` เพื่อตัดสินขอบเขตใหม่ ให้ใช้ตัวช่วยเหล่านี้ · ตั้ง/แก้ Budget ตัดสินที่ `_bgt_can_manage` (Admin = ไม่ได้เสมอ)
+- **ตำแหน่ง (ระยะที่ 8):** Admin / VP / AVP (ไม่สังกัดทีม) / M / AM / Sale Rep. ใช้ตัวช่วยใน `02_core.sql`: `_sees_all(u)` (Admin หรือ VP/AVP ที่ได้สิทธิ์ครบทุกทีม), `_teamless(role)`, `_senior_role(role)` (แต่งตั้งได้เฉพาะ Admin), `_is_sales(role)` (AM, Sale Rep. = เห็นเฉพาะงานตัวเอง), `_team_role(role)` (ถือดีลได้), `_scope_teams(u)` (VP/AVP = ทีมใน `team_access`) ให้ใช้ตัวช่วยเหล่านี้แทนการเทียบชื่อตำแหน่งตรงๆ · ตั้ง/แก้ Budget ตัดสินที่ `_bgt_can_manage` (Admin = ไม่ได้เสมอ)
+- **บัญชีที่ลบแล้ว:** `profiles.deleted_at` ไม่ว่าง = เก็บไว้แค่ชื่อสำหรับดีล/ยอดเดิม `profiles.id` ไม่มี foreign key ไป `auth.users` แล้ว (ทริกเกอร์ `on_auth_user_deleted` ลบโปรไฟล์ตามแทน) โค้ดใหม่ที่ค้นผู้ใช้ด้วยชื่อหรือแสดงรายชื่อต้องกรอง `deleted_at is null`
+- **Remark:** ทริกเกอร์ `prospects_remark_log` เก็บทุกข้อความลง `prospect_remarks` ถ้าเขียนโค้ดที่คืนค่าเดิม (ไม่ใช่การเขียน Remark ใหม่) ให้ตั้ง `sf.no_remark` = 1 ชั่วคราว
 - ดีลที่ลบย้ายไป `prospects_trash` (ไม่ใช่คอลัมน์ deleted_at) โค้ดที่อ่าน `prospects` จึงไม่ต้องกรองดีลที่ลบ · รหัสดีลใหม่ต้องไม่ชนรหัสใน `prospects_trash` (ทำแล้วในหน้าจอและตัวนำเข้า) · การแก้ข้อมูลที่ต้องเก็บก่อน/หลัง ใช้ `_log_change(usr, action, target, result, detail, before, after)`
 - การย้ายทีมล่วงหน้าที่ถึงเดือนแล้วถูกใช้จริงใน `_me()` (เรียก `_apply_due()`) ฉบับล่าสุดของ `_me` อยู่ใน `07_team_moves.sql` ถ้าแก้ `_me` ต้องคงการเรียกนี้ไว้ และฟังก์ชันที่เรียก `_me()` ต้องไม่ประกาศเป็น `stable`/`immutable` (เพราะ `_me` อาจเขียนข้อมูล)
 
@@ -31,7 +33,8 @@
 4. ~~**ย้ายทีม / Manager / โอนดีล**~~ **ทำแล้ว** (`sql/07_team_moves.sql`, `test/phase4_test.sql`) ดู README หัวข้อ "ย้ายทีม / Manager / โอนดีล: สิ่งที่ต่างจากระบบเดิม"
 5. ~~**นำเข้า Excel**~~ **ทำแล้ว** (`sql/08_import.sql`, `web/xlsx-local.js`, `test/phase5_test.sql`) อ่านไฟล์ในเบราว์เซอร์ด้วยตัวอ่านที่เขียนเอง (ไม่ใช้ไลบรารีภายนอก) ส่งเฉพาะค่าที่แมปเป็น JSON ดู README หัวข้อ "นำเข้า Excel: สิ่งที่ต่างจากระบบเดิม"
 6. ~~**เก็บงาน**~~ **ทำแล้ว** (`sql/09_backup.sql`, `web/app.js`, `test/phase6_test.sql`) ดู README หัวข้อ "สำรองข้อมูล", "ความปลอดภัยของหน้าเว็บ", "มือถือ"
-7. ~~**บทบาท Admin / Senior Manager + ลบแบบกู้คืนได้ + Audit ก่อน/หลัง**~~ **ทำแล้ว** (แก้ใน `sql/01..09`, `web/app.js`, `test/phase7_test.sql`) ตามคำขอของผู้ใช้ (ไม่มีในระบบเดิม) ดู README หัวข้อ "บทบาทและสิทธิ์ (ระยะที่ 7)"
+7. ~~**บทบาท Admin / Senior Manager + ลบแบบกู้คืนได้ + Audit ก่อน/หลัง**~~ **ทำแล้ว** (แก้ใน `sql/01..09`, `web/app.js`, `test/phase7_test.sql`) ตามคำขอของผู้ใช้ (ไม่มีในระบบเดิม) (ชื่อบทบาทถูกแทนที่ในระยะที่ 8)
+8. ~~**ตำแหน่งใหม่ + Type + สิทธิ์ดูรายทีม + Remark ย้อนหลัง + ลบผู้ใช้**~~ **ทำแล้ว** (`sql/10_delete_user.sql` และแก้ใน `sql/01..09`, `web/app.js`, `test/phase8_test.sql`) ตามคำขอของผู้ใช้ ดู README หัวข้อ "ตำแหน่งและสิทธิ์"
 
 ทุกระยะทำครบแล้ว ขั้นถัดไปคือติดตั้งกับ Supabase จริงและทดสอบตามเช็กลิสต์ข้อ 6 ใน README
 
@@ -40,9 +43,9 @@
 **ข้อควรระวัง:** `seed.json` ในชุดเดิมมีตัวเลขเบี้ยจริง **ห้ามนำขึ้น GitHub/Claude/บริการภายนอก** ใช้ข้อมูลสมมติเท่านั้น ห้ามนำไฟล์ Excel จริงขึ้น repo
 
 ## วิธีทดสอบ (ต้องผ่านก่อนส่งทุกระยะ)
-- SQL: `test/run-tests.ps1` (Windows) หรือ `test/run-tests.sh` (Linux/macOS: `PSQL="psql -h 127.0.0.1 -p 54329 -U postgres" test/run-tests.sh`) ใช้ Postgres ธรรมดาในเครื่อง (ไม่ต้องมี Supabase) สร้างฐาน `sf` ใหม่ทุกครั้ง รัน `test/00_stub_supabase.sql` (จำลอง `auth`) + `sql/*.sql` + `test/*_test.sql` ค่าเริ่มต้นชี้ไปที่ `%TEMP%\pgtest\x\pgsql\bin` พอร์ต 54329 ปรับด้วยพารามิเตอร์ ติดตั้ง Postgres 17 (ZIP จาก EnterpriseDB) ในเครื่องก่อน ชุดทดสอบปัจจุบัน 712 ข้อ ต้องไม่มี `FAIL`/`ERROR` เพิ่มไฟล์ `test/phaseN_test.sql` ตามรูปแบบ `phase1_test.sql` (helper `t.as_user`, `t.fails`, `t.denied`, `t.signup`)
+- SQL: `test/run-tests.ps1` (Windows) หรือ `test/run-tests.sh` (Linux/macOS: `PSQL="psql -h 127.0.0.1 -p 54329 -U postgres" test/run-tests.sh`) ใช้ Postgres ธรรมดาในเครื่อง (ไม่ต้องมี Supabase) สร้างฐาน `sf` ใหม่ทุกครั้ง รัน `test/00_stub_supabase.sql` (จำลอง `auth`) + `sql/*.sql` + `test/*_test.sql` ค่าเริ่มต้นชี้ไปที่ `%TEMP%\pgtest\x\pgsql\bin` พอร์ต 54329 ปรับด้วยพารามิเตอร์ ติดตั้ง Postgres 17 (ZIP จาก EnterpriseDB) ในเครื่องก่อน ชุดทดสอบปัจจุบัน 777 ข้อ ต้องไม่มี `FAIL`/`ERROR` เพิ่มไฟล์ `test/phaseN_test.sql` ตามรูปแบบ `phase1_test.sql` (helper `t.as_user`, `t.fails`, `t.denied`, `t.signup`)
 - หน้าเว็บ: ใช้ `test/fake-supabase.cs` (ต้องใช้ .NET 10 SDK เพราะเป็น `dotnet run ไฟล์.cs`; บน Ubuntu 24.04 ติดตั้งด้วย `apt-get install dotnet-sdk-10.0`) (`dotnet run fake-supabase.cs -- <web> <jwt-secret> <port>`) + PostgREST ชี้ฐานทดสอบ เปิดหน้าด้วยเบราว์เซอร์ทดสอบทุกหน้าที่แตะ (หยุด PostgREST และตัวจำลองก่อนรัน `run-tests.ps1` ไม่งั้น drop ฐานข้อมูลไม่ได้) PostgREST ต้องมี PATH ชี้ `bin` ของ Postgres (ต้องการ libpq)
-- ทดสอบสิทธิ์ทุกบทบาท (anon / pending / Member / Manager / Senior Manager / CEO / Admin) และกรณีเรียก RPC ตรงข้ามหน้าเว็บ
+- ทดสอบสิทธิ์ทุกบทบาท (anon / pending / Sale Rep. / AM / M / AVP / VP / Admin) และกรณีเรียก RPC ตรงข้ามหน้าเว็บ
 
 ## สิ่งที่ยังไม่เคยตรวจกับ Supabase จริง
 ดู `README.md` หัวข้อ "สถานะ" ทดสอบตามเช็กลิสต์ข้อ 6 ทันทีที่มีโปรเจกต์จริง และ **แจ้งผลตามจริง** ถ้าอะไรไม่ผ่านหรือยังไม่ได้ทดสอบ

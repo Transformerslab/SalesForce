@@ -161,7 +161,7 @@ create or replace function public._imp_uj(x public.profiles) returns jsonb langu
   select jsonb_build_object('uid', x.id, 'username', x.username, 'name', x.name, 'team', x.team)
 $$;
 create or replace function public._imp_team_mgr(p_team text) returns public.profiles language sql stable security definer set search_path = public, pg_temp as $$
-  select * from public.profiles where role = 'Manager' and team = p_team and not pending and active order by created_at, username limit 1
+  select * from public.profiles where role = 'M' and team = p_team and not pending and active order by created_at, username limit 1
 $$;
 -- หาเจ้าของจากชื่อเซลส์ (เดิม: ResolveOwner) คืน ผู้ใช้ / {"new": key} (สร้างบัญชีรอเปิดใช้) / null (จับคู่ไม่ได้)
 create or replace function public._imp_find_owner(omap jsonb, raw text, p_team text) returns jsonb
@@ -173,7 +173,7 @@ begin
   elsif dec = '__new__' and p_team is not null and raw <> '' then
     return jsonb_build_object('new', k || '|' || public._imp_team(p_team), 'name', raw, 'team', p_team);
   elsif coalesce(dec, '') <> '' then
-    select * into x from public.profiles z where z.username = dec and not z.pending and z.role in ('Member', 'Manager') and (p_team is null or z.team = p_team);
+    select * into x from public.profiles z where z.username = dec and not z.pending and public._team_role(z.role) and (p_team is null or z.team = p_team);
     if found then return public._imp_uj(x); end if;
   end if;
   if coalesce(dec, '') = '' then
@@ -182,13 +182,13 @@ begin
     if sv = '__manager__' then
       x := public._imp_team_mgr(p_team); if x.id is not null then return public._imp_uj(x); end if;
     elsif sv is not null then
-      if p_team is not null then select * into x from public.profiles z where z.username = sv and not z.pending and z.role in ('Member', 'Manager') and z.team = p_team;
+      if p_team is not null then select * into x from public.profiles z where z.username = sv and not z.pending and public._team_role(z.role) and z.team = p_team;
       else select * into x from public.profiles z where z.username = sv and not z.pending; end if;
       if found then return public._imp_uj(x); end if;
     end if;
-    select count(*) into n from public.profiles z where not z.pending and z.role in ('Member', 'Manager') and z.team is not null and public._imp_name(z.name) = k and (p_team is null or z.team = p_team);
+    select count(*) into n from public.profiles z where not z.pending and public._team_role(z.role) and z.team is not null and public._imp_name(z.name) = k and (p_team is null or z.team = p_team);
     if n = 1 then
-      select * into x from public.profiles z where not z.pending and z.role in ('Member', 'Manager') and z.team is not null and public._imp_name(z.name) = k and (p_team is null or z.team = p_team);
+      select * into x from public.profiles z where not z.pending and public._team_role(z.role) and z.team is not null and public._imp_name(z.name) = k and (p_team is null or z.team = p_team);
       return public._imp_uj(x);
     end if;
   end if;
@@ -389,7 +389,7 @@ begin
       unres_own := unres_own || jsonb_build_array(jsonb_build_object('key', o->>'key', 'name', o->>'name', 'count', (o->>'count')::int,
         'teams', (select coalesce(jsonb_agg(x order by x), '[]') from jsonb_array_elements_text(o->'teams') x),
         'suggestions', coalesce((select jsonb_agg(jsonb_build_object('id', x.username, 'name', x.name, 'team', x.team, 'role', x.role, 'active', x.active) order by x.team, x.username)
-                        from public.profiles x where not x.pending and x.role in ('Member', 'Manager') and x.team is not null and (o->'teams') @> to_jsonb(x.team)), '[]')));
+                        from public.profiles x where not x.pending and public._team_role(x.role) and x.team is not null and (o->'teams') @> to_jsonb(x.team)), '[]')));
     end loop;
     if jsonb_array_length(unres_own) > 0 then
       blocking := blocking || ('มีชื่อเซลส์ที่ยังจับคู่ไม่ได้ ' || (select sum((e->>'count')::int) from jsonb_array_elements(om) e) || ' แถว (' || jsonb_array_length(unres_own)
@@ -552,7 +552,7 @@ begin
       unres_own := unres_own || jsonb_build_array(jsonb_build_object('key', o->>'key', 'name', o->>'name', 'count', (o->>'count')::int,
         'teams', (select coalesce(jsonb_agg(x order by x), '[]') from jsonb_array_elements_text(o->'teams') x),
         'suggestions', coalesce((select jsonb_agg(jsonb_build_object('id', x.username, 'name', x.name, 'team', x.team, 'role', x.role, 'active', x.active) order by x.team, x.username)
-                        from public.profiles x where not x.pending and x.role = 'Member' and x.team is not null), '[]')));
+                        from public.profiles x where not x.pending and public._is_sales(x.role) and x.team is not null), '[]')));
     end loop;
     if jsonb_array_length(unres_own) > 0 then blocking := blocking || ('มีชื่อเซลส์ที่ยังจับคู่ไม่ได้ ' || jsonb_array_length(unres_own) || ' ชื่อ — เลือกบัญชีก่อนยืนยัน'); end if;
     n_valid := case when actual then (select count(distinct e->>'row') from jsonb_array_elements(ops) e) else jsonb_array_length(ops) end;
@@ -642,13 +642,13 @@ begin
   if new.email is distinct from public._email_for(un) then perform public._fail('PT400', 'อีเมลภายในไม่ตรงกับชื่อผู้ใช้'); end if;
   if coalesce(current_setting('sf.placeholder', true), '') = '1' then
     insert into public.profiles(id, username, name, role, team, modules, active, pending, must_change, placeholder)
-    values (new.id, un, nm, 'Member', nullif(new.raw_user_meta_data->>'team', ''), coalesce(array(select jsonb_array_elements_text(new.raw_user_meta_data->'modules')), '{}'),
+    values (new.id, un, nm, 'Sale Rep.', nullif(new.raw_user_meta_data->>'team', ''), coalesce(array(select jsonb_array_elements_text(new.raw_user_meta_data->'modules')), '{}'),
             false, false, false, true);
     return new;
   end if;
   if (select count(*) from public.profiles where pending) >= 50 then perform public._fail('PT429', 'มีคำขอรออนุมัติมากเกินไป'); end if;
   insert into public.profiles(id, username, name, role, team, modules, active, pending, must_change)
-  values (new.id, un, nm, 'Member', null, '{}', false, true, false);
+  values (new.id, un, nm, 'Sale Rep.', null, '{}', false, true, false);
   insert into public.audit_log(usr, action, target, result, detail) values (un, 'REGISTER', un, 'OK', 'รอผู้ดูแลอนุมัติ');
   return new;
 end $$;
@@ -666,9 +666,9 @@ begin
   while exists (select 1 from public.profiles where username = un) loop un := base || k; k := k + 1; end loop;
   -- ชื่อที่แสดงต้องไม่ซ้ำ (unique index) — ถ้าซ้ำกับผู้ใช้อื่น เติมชื่อทีมต่อท้าย (ระบบเดิมไม่บังคับชื่อไม่ซ้ำ)
   k := 2;
-  if exists (select 1 from public.profiles where lower(name) = lower(nm)) then nm := left(p_name, 80 - char_length(p_team) - 3) || ' (' || p_team || ')'; end if;
+  if exists (select 1 from public.profiles where lower(name) = lower(nm) and deleted_at is null) then nm := left(p_name, 80 - char_length(p_team) - 3) || ' (' || p_team || ')'; end if;
   base := nm;
-  while exists (select 1 from public.profiles where lower(name) = lower(nm)) loop nm := left(base, 80 - char_length(k::text) - 1) || ' ' || k; k := k + 1; end loop;
+  while exists (select 1 from public.profiles where lower(name) = lower(nm) and deleted_at is null) loop nm := left(base, 80 - char_length(k::text) - 1) || ' ' || k; k := k + 1; end loop;
   perform set_config('sf.placeholder', '1', true);
   insert into auth.users(id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
                          confirmation_token, recovery_token, email_change_token_new, email_change)
@@ -896,6 +896,8 @@ begin
     return public._deny(409, 'ย้อนไม่ได้: มี ' || edited || ' รายการถูกแก้ไขหรือลบหลังการนำเข้า (ย้อนได้เฉพาะเมื่อยังไม่ถูกแก้ต่อ)');
   end if;
   if b.kind = 'prospect' then
+    perform set_config('sf.no_remark', '1', true);   -- คืนค่าเดิม ไม่ใช่การเขียน Remark ใหม่
+    delete from public.prospect_remarks where at = b.stamp and prospect_id in (select e->>'id' from jsonb_array_elements(b.old_rows) e);
     delete from public.prospects where id = any (b.added_ids);
     get diagnostics removed = row_count;
     for o in select e from jsonb_array_elements(b.old_rows) e loop
@@ -908,6 +910,7 @@ begin
         where p.id = o->>'id';
       get diagnostics n = row_count; restored := restored + n;
     end loop;
+    perform set_config('sf.no_remark', '', true);
     delete from public.prospect_history where id = any (b.hist_ids);
     -- บัญชีรอเปิดใช้ที่ batch นี้สร้าง: ลบเมื่อไม่มีดีล/ยอด/เป้าอ้างอิงแล้ว
     foreach uid in array b.new_users loop

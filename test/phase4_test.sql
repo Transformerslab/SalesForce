@@ -37,19 +37,19 @@ begin
     ('P4A', 'T4A', 'TS', 'Group EB', true, 70), ('P4B', 'T4B', 'AC', 'Group EB', true, 71), ('P4C', 'T4C', 'TS', 'IL', true, 72),
     ('P4D', 'T4D', 'TS', 'Group EB', false, 73), ('P4E', 'T4E', 'TS', 'Group EB', true, 74), ('P4F', 'T4F', 'TS', 'Group EB', true, 75)
   on conflict (id) do nothing;
-  perform t.user2('p4ceo', 'P4 CEO', 'CEO', null, '{budget,prospect,admin}');
-  perform t.user2('p4ma', 'P4 Mgr A', 'Manager', 'T4A', '{budget,prospect}');
-  perform t.user2('p4a1', 'P4 Sale A1', 'Member', 'T4A', '{budget,prospect}');
-  perform t.user2('p4a2', 'P4 Sale A2', 'Member', 'T4A', '{budget,prospect}');
-  perform t.user2('p4a3', 'P4 Sale A3', 'Member', 'T4A', '{prospect}');
-  perform t.user2('p4a4', 'P4 Sale A4', 'Member', 'T4A', '{budget,prospect}');
-  perform t.user2('p4mb', 'P4 Mgr B', 'Manager', 'T4B', '{budget,prospect}');
-  perform t.user2('p4b1', 'P4 Sale B1', 'Member', 'T4B', '{budget,prospect}');
-  perform t.user2('p4c1', 'P4 Sale C1', 'Member', 'T4C', '{budget,prospect}');
-  perform t.user2('p4e1', 'P4 Sale E1', 'Member', 'T4E', '{prospect}');
-  perform t.user2('p4e2', 'P4 Sale E2', 'Member', 'T4E', '{prospect}');
-  perform t.user2('p4mgr2', 'P4 Mgr Two', 'Manager', 'T4F', '{budget,prospect,admin}');   -- ผู้ดูแลที่ไม่ใช่ CEO (มีสิทธิ์ admin)
-  perform t.user2('p4noadm', 'P4 No Admin', 'Member', 'T4F', '{prospect}');
+  perform t.user2('p4ceo', 'P4 CEO', 'VP', null, '{budget,prospect,admin}');
+  perform t.user2('p4ma', 'P4 Mgr A', 'M', 'T4A', '{budget,prospect}');
+  perform t.user2('p4a1', 'P4 Sale A1', 'Sale Rep.', 'T4A', '{budget,prospect}');
+  perform t.user2('p4a2', 'P4 Sale A2', 'Sale Rep.', 'T4A', '{budget,prospect}');
+  perform t.user2('p4a3', 'P4 Sale A3', 'Sale Rep.', 'T4A', '{prospect}');
+  perform t.user2('p4a4', 'P4 Sale A4', 'Sale Rep.', 'T4A', '{budget,prospect}');
+  perform t.user2('p4mb', 'P4 Mgr B', 'M', 'T4B', '{budget,prospect}');
+  perform t.user2('p4b1', 'P4 Sale B1', 'Sale Rep.', 'T4B', '{budget,prospect}');
+  perform t.user2('p4c1', 'P4 Sale C1', 'Sale Rep.', 'T4C', '{budget,prospect}');
+  perform t.user2('p4e1', 'P4 Sale E1', 'Sale Rep.', 'T4E', '{prospect}');
+  perform t.user2('p4e2', 'P4 Sale E2', 'Sale Rep.', 'T4E', '{prospect}');
+  perform t.user2('p4mgr2', 'P4 Mgr Two', 'M', 'T4F', '{budget,prospect,admin}');   -- ผู้ดูแลที่ไม่ใช่ CEO (มีสิทธิ์ admin)
+  perform t.user2('p4noadm', 'P4 No Admin', 'Sale Rep.', 'T4F', '{prospect}');
   perform t.signup('p4pend', 'P4 Pending', 'Passw0rd!x');
   reset role;
   cur := public._cur_ym(); prv := public._prev_ym(cur);
@@ -106,8 +106,8 @@ begin
   -- ===== 3) ย้ายลูกทีม: ตรวจข้อมูล =====
   perform t.as_user('p4ceo');
   perform t.fails_msg($q$select public.api_admin_team_transfer('{}', '{"userId":"nobody","toTeam":"T4B","eff":"2030-01","reason":"ทดสอบ"}')$q$, 'PT404', 'ไม่พบผู้ใช้', 'ย้าย: ไม่พบผู้ใช้ = 404');
-  perform t.fails_msg($q$select public.api_admin_team_transfer('{}', '{"userId":"p4ma","toTeam":"T4B","eff":"2030-01","reason":"ทดสอบ"}')$q$, 'PT400', 'เปลี่ยน Manager', 'ย้าย: Manager ใช้ "เปลี่ยน Manager" แทน');
-  perform t.fails_msg($q$select public.api_admin_team_transfer('{}', '{"userId":"p4pend","toTeam":"T4B","eff":"2030-01","reason":"ทดสอบ"}')$q$, 'PT400', 'เฉพาะสมาชิก', 'ย้าย: ผู้รออนุมัติย้ายไม่ได้');
+  perform t.fails_msg($q$select public.api_admin_team_transfer('{}', '{"userId":"p4ma","toTeam":"T4B","eff":"2030-01","reason":"ทดสอบ"}')$q$, 'PT400', 'เปลี่ยน M', 'ย้าย: Manager ใช้ "เปลี่ยน Manager" แทน');
+  perform t.fails_msg($q$select public.api_admin_team_transfer('{}', '{"userId":"p4pend","toTeam":"T4B","eff":"2030-01","reason":"ทดสอบ"}')$q$, 'PT400', 'ย้ายได้เฉพาะ AM / Sale Rep.', 'ย้าย: ผู้รออนุมัติย้ายไม่ได้');
   perform t.fails_msg($q$select public.api_admin_team_transfer('{}', '{"userId":"p4a2","toTeam":"T4D","eff":"2030-01","reason":"ทดสอบ"}')$q$, 'PT400', 'ทีมปลายทางไม่ถูกต้อง', 'ย้าย: ทีมปลายทางที่ปิดใช้งานถูกปฏิเสธ');
   perform t.fails_msg($q$select public.api_admin_team_transfer('{}', '{"userId":"p4a2","toTeam":"NOPE","eff":"2030-01","reason":"ทดสอบ"}')$q$, 'PT400', 'ทีมปลายทางไม่ถูกต้อง', 'ย้าย: ทีมปลายทางที่ไม่มีอยู่ถูกปฏิเสธ');
   perform t.fails_msg($q$select public.api_admin_team_transfer('{}', '{"userId":"p4a2","toTeam":"T4A","eff":"2030-01","reason":"ทดสอบ"}')$q$, 'PT400', 'อยู่ทีมนี้อยู่แล้ว', 'ย้าย: ทีมเดียวกันถูกปฏิเสธ');
@@ -227,12 +227,12 @@ begin
   perform t.as_user('p4ceo');
   r := public.api_admin_team_transfer('{}', jsonb_build_object('userId', 'p4e2', 'toTeam', 'T4F', 'eff', fut, 'reason', 'ย้าย E2'));
   reset role;
-  update public.profiles set role = 'Manager' where username = 'p4e2';
+  update public.profiles set role = 'M' where username = 'p4e2';
   update public.team_moves set eff = cur where status = 'pending' and user_id = (select id from public.profiles where username = 'p4e2');
   perform t.as_user('p4ma'); r := public.api_me();
   perform t.ok(t.mv_status('p4e2') = 'failed: ทีม/บทบาทปัจจุบันของผู้ใช้เปลี่ยนไปแล้ว' and t.team_of('p4e2') = 'T4E', 'บทบาทเปลี่ยนก่อนถึงเดือน: failed');
   reset role;
-  update public.profiles set role = 'Member' where username = 'p4e2';
+  update public.profiles set role = 'Sale Rep.' where username = 'p4e2';
 
   -- ===== 8) ย้ายมีผลทันที (เดือนปัจจุบัน) + ดีลอยู่ทีมเดิม =====
   perform t.as_user('p4ceo');
@@ -260,24 +260,24 @@ begin
   perform t.fails_msg(format('select public.api_admin_team_manager(%L, %L)', 'P4A', jsonb_build_object('userId', 'p4a3', 'eff', 'x', 'reason', 'ทดสอบ')), 'PT400', 'yyyy-MM', 'Manager: เดือนรูปแบบผิด');
   perform t.fails_msg(format('select public.api_admin_team_manager(%L, %L)', 'P4A', jsonb_build_object('userId', 'p4a3', 'eff', cur, 'reason', '')), 'PT400', 'ต้องระบุเหตุผล', 'Manager: ไม่มีเหตุผล');
   perform t.fails_msg(format('select public.api_admin_team_manager(%L, %L)', 'P4A', jsonb_build_object('userId', 'p4c1', 'eff', cur, 'reason', 'ทดสอบ')), 'PT409', 'P4 Sale C1 อยู่ทีม T4C', 'Manager: คนจากทีมอื่นต้องย้ายเข้าก่อน (409)');
-  perform t.fails_msg(format('select public.api_admin_team_manager(%L, %L)', 'P4A', jsonb_build_object('userId', 'p4ma', 'eff', cur, 'reason', 'ทดสอบ')), 'PT400', 'เป็น Manager ของทีมนี้อยู่แล้ว', 'Manager: เป็น Manager อยู่แล้ว');
+  perform t.fails_msg(format('select public.api_admin_team_manager(%L, %L)', 'P4A', jsonb_build_object('userId', 'p4ma', 'eff', cur, 'reason', 'ทดสอบ')), 'PT400', 'เป็น M ของทีมนี้อยู่แล้ว', 'Manager: เป็น Manager อยู่แล้ว');
   perform t.fails_msg(format('select public.api_admin_team_manager(%L, %L)', 'P4A', jsonb_build_object('userId', 'p4b1', 'eff', cur, 'reason', 'ทดสอบ')), 'PT400', 'เดือนที่มีผลต้องหลังเดือนที่ P4 Sale B1 เข้าทีม (' || cur || ')', 'Manager: ต้องหลังเดือนที่เข้าทีม');
   r := public.api_admin_team_manager('P4A', jsonb_build_object('userId', 'p4a3', 'eff', cur, 'reason', '  ปรับตำแหน่ง  '));
   perform t.ok(r = '{"ok":true,"manager":"P4 Sale A3","previous":"P4 Mgr A"}'::jsonb, 'เปลี่ยน Manager สำเร็จ');
-  perform t.ok(t.role_of('p4a3') = 'Manager' and t.role_of('p4ma') = 'Member' and t.team_of('p4ma') = 'T4A', 'Manager ใหม่ / คนเดิมเป็นสมาชิกทีม');
+  perform t.ok(t.role_of('p4a3') = 'M' and t.role_of('p4ma') = 'AM' and t.team_of('p4ma') = 'T4A', 'Manager ใหม่ / คนเดิมเป็นสมาชิกทีม');
   perform t.ok(t.hist('p4ma') = 'manager:T4A:2000-01..' || prv || ',member:T4A:2000-01..', 'ประวัติ Manager เดิม (ตามสเปก: ช่วงสมาชิกแรกเริ่ม 2000-01)');
   perform t.ok(t.hist('p4a3') = 'member:T4A:2000-01..' || prv || ',manager:T4A:2000-01..', 'ประวัติ Manager ใหม่ (ตามสเปก: ช่วง Manager แรกเริ่ม 2000-01)');
   perform t.ok(t.q($q$select 'budget' = any(modules) from public.profiles where username = 'p4a3'$q$)::boolean, 'Manager ใหม่ได้สิทธิ์ budget อัตโนมัติ');
-  perform t.ok(t.audit_last('TEAM_MANAGER') = 'T4A | OK | Manager P4 Mgr A -> P4 Sale A3 มีผล ' || cur || ' (P4 Mgr A เป็นสมาชิกทีม); เหตุผล: ปรับตำแหน่ง', 'audit TEAM_MANAGER');
+  perform t.ok(t.audit_last('TEAM_MANAGER') = 'T4A | OK | M P4 Mgr A -> P4 Sale A3 มีผล ' || cur || ' (P4 Mgr A เป็น AM ของทีม); เหตุผล: ปรับตำแหน่ง', 'audit TEAM_MANAGER');
   x := (select e from jsonb_array_elements(public.api_admin_teams()->'teams') e where e->>'id' = 'P4A');
-  perform t.ok(x->'manager' = '{"id":"p4a3","name":"P4 Sale A3"}'::jsonb and exists (select 1 from jsonb_array_elements(x->'members') e where e->>'id' = 'p4ma'), 'api_admin_teams แสดง Manager ใหม่ และคนเดิมในรายชื่อสมาชิก');
+  perform t.ok(x->'manager' @> '{"id":"p4a3","name":"P4 Sale A3"}'::jsonb and exists (select 1 from jsonb_array_elements(x->'members') e where e->>'id' = 'p4ma'), 'api_admin_teams แสดง Manager ใหม่ และคนเดิมในรายชื่อสมาชิก');
   -- ทีมที่ยังไม่มี Manager
   r := public.api_admin_team_manager('P4E', jsonb_build_object('userId', 'p4e1', 'eff', cur, 'reason', 'ตั้งใหม่'));
   perform t.ok(r = '{"ok":true,"manager":"P4 Sale E1","previous":null}'::jsonb, 'ทีมที่ยังไม่มี Manager: previous = null');
-  perform t.ok(t.audit_last('TEAM_MANAGER') = 'T4E | OK | Manager (ไม่มี) -> P4 Sale E1 มีผล ' || cur || '; เหตุผล: ตั้งใหม่', 'audit TEAM_MANAGER (ไม่มี Manager เดิม)');
+  perform t.ok(t.audit_last('TEAM_MANAGER') = 'T4E | OK | M (ไม่มี) -> P4 Sale E1 มีผล ' || cur || '; เหตุผล: ตั้งใหม่', 'audit TEAM_MANAGER (ไม่มี Manager เดิม)');
   -- ผู้ดูแลที่ไม่ใช่ CEO (มีสิทธิ์ admin) ใช้ได้เหมือนระบบเดิม
   perform t.as_user('p4mgr2');
-  perform t.fails_msg(format('select public.api_admin_team_manager(%L, %L)', 'P4F', jsonb_build_object('userId', 'p4mgr2', 'eff', cur, 'reason', 'ทดสอบ')), 'PT400', 'เป็น Manager ของทีมนี้อยู่แล้ว', 'ผู้มีสิทธิ์ admin (ไม่ใช่ CEO) ใช้เมนูนี้ได้');
+  perform t.fails_msg(format('select public.api_admin_team_manager(%L, %L)', 'P4F', jsonb_build_object('userId', 'p4mgr2', 'eff', cur, 'reason', 'ทดสอบ')), 'PT400', 'เป็น M ของทีมนี้อยู่แล้ว', 'ผู้มีสิทธิ์ admin (ไม่ใช่ CEO) ใช้เมนูนี้ได้');
 
   -- ===== 10) โอนดีลทั้งหมด =====
   perform t.as_user('p4ceo');

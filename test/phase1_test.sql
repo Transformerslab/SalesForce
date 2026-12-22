@@ -85,43 +85,43 @@ begin
   perform t.as_user('mem1');
   perform t.fails('select * from public.profiles', '42501', 'authenticated อ่านตาราง profiles ตรงๆ ไม่ได้');
   perform t.fails('select * from public.audit_log', '42501', 'authenticated อ่าน audit_log ตรงๆ ไม่ได้');
-  perform t.fails($q$update public.profiles set role='CEO', active=true, pending=false where username='mem1'$q$, '42501', 'ผู้ใช้แก้สิทธิ์ตัวเองผ่านตารางตรงๆ ไม่ได้');
+  perform t.fails($q$update public.profiles set role='VP', active=true, pending=false where username='mem1'$q$, '42501', 'ผู้ใช้แก้สิทธิ์ตัวเองผ่านตารางตรงๆ ไม่ได้');
   perform t.fails($q$insert into public.teams(id,name) values ('X','X')$q$, '42501', 'authenticated เพิ่มทีมผ่านตารางตรงๆ ไม่ได้');
   reset role;
 
   -- ===== 3) แต่งตั้ง CEO คนแรกด้วย SQL (ขั้นตอนของเจ้าของโปรเจกต์) =====
-  update public.profiles set role = 'CEO', modules = '{budget,prospect,admin}', active = true, pending = false where username = 'ceo';
+  update public.profiles set role = 'VP', modules = '{budget,prospect,admin}', active = true, pending = false where username = 'ceo';
   perform t.as_user('ceo');
   r := public.api_me();
-  perform t.ok(r->>'id' = 'ceo' and r->>'role' = 'CEO' and (r->>'pending')::int = 4, 'CEO ล็อกอินได้ เห็นจำนวนคำขอรออนุมัติ = 4');
+  perform t.ok(r->>'id' = 'ceo' and r->>'role' = 'VP' and (r->>'pending')::int = 4, 'CEO ล็อกอินได้ เห็นจำนวนคำขอรออนุมัติ = 4');
   r := public.api_admin_users();
   perform t.ok(jsonb_array_length(r->'users') = 5, 'CEO เห็นผู้ใช้ทั้ง 5 คน');
   perform t.ok(r->'users'->0->>'pending' = 'true', 'รายชื่อเรียงผู้รออนุมัติขึ้นก่อน');
 
   -- ===== 4) อนุมัติผู้ใช้ =====
-  perform t.fails($q$select public.api_admin_update_user('mgr1', '{"role":"Manager","team":"ไม่มีทีมนี้","active":true,"modules":["budget","prospect"]}')$q$, 'PT400', 'อนุมัติด้วยทีมที่ไม่มีอยู่ถูกปฏิเสธ');
-  perform t.fails($q$select public.api_admin_update_user('mgr1', '{"role":"Manager","team":"SM1","active":false,"modules":["budget"]}')$q$, 'PT400', 'อนุมัติแต่ตั้งเป็นปิดใช้งานถูกปฏิเสธ');
+  perform t.fails($q$select public.api_admin_update_user('mgr1', '{"role":"M","type":"Sale","team":"ไม่มีทีมนี้","active":true,"modules":["budget","prospect"]}')$q$, 'PT400', 'อนุมัติด้วยทีมที่ไม่มีอยู่ถูกปฏิเสธ');
+  perform t.fails($q$select public.api_admin_update_user('mgr1', '{"role":"M","type":"Sale","team":"SM1","active":false,"modules":["budget"]}')$q$, 'PT400', 'อนุมัติแต่ตั้งเป็นปิดใช้งานถูกปฏิเสธ');
   perform t.fails($q$select public.api_admin_update_user('mgr1', '{"role":"Boss","team":"SM1","active":true,"modules":[]}')$q$, 'PT400', 'Role ที่ไม่มีอยู่ถูกปฏิเสธ');
-  perform t.fails($q$select public.api_admin_update_user('mgr1', '{"role":"Manager","team":"SM1","active":true,"modules":["hack"]}')$q$, 'PT400', 'โมดูลที่ไม่มีอยู่ถูกปฏิเสธ');
-  r := public.api_admin_update_user('mgr1', '{"role":"Manager","team":"SM1","active":true,"modules":["budget","prospect"]}');
+  perform t.fails($q$select public.api_admin_update_user('mgr1', '{"role":"M","type":"Sale","team":"SM1","active":true,"modules":["hack"]}')$q$, 'PT400', 'โมดูลที่ไม่มีอยู่ถูกปฏิเสธ');
+  r := public.api_admin_update_user('mgr1', '{"role":"M","type":"Sale","team":"SM1","active":true,"modules":["budget","prospect"]}');
   perform t.ok(r->>'pending' = 'false' and r->>'active' = 'true' and r->>'team' = 'SM1', 'อนุมัติ mgr1 เป็น Manager ทีม SM1');
-  perform t.fails($q$select public.api_admin_update_user('mem2', '{"role":"Manager","team":"SM1","active":true,"modules":["prospect"]}')$q$, 'PT409', 'ทีมเดียวมี Manager ที่สองไม่ได้');
-  perform public.api_admin_update_user('mem1', '{"role":"Member","team":"SM1","active":true,"modules":["budget","prospect"]}');
-  perform public.api_admin_update_user('mem2', '{"role":"Member","team":"SM2","active":true,"modules":["budget","prospect"]}');
-  perform public.api_admin_update_user('สมชาย', '{"role":"Member","team":"SM2","active":true,"modules":["prospect"],"name":"สมชาย ใจดี (ชาย)"}');
+  perform t.fails($q$select public.api_admin_update_user('mem2', '{"role":"M","type":"Sale","team":"SM1","active":true,"modules":["prospect"]}')$q$, 'PT409', 'ทีมเดียวมี Manager ที่สองไม่ได้');
+  perform public.api_admin_update_user('mem1', '{"role":"Sale Rep.","type":"Sale","team":"SM1","active":true,"modules":["budget","prospect"]}');
+  perform public.api_admin_update_user('mem2', '{"role":"Sale Rep.","type":"Sale","team":"SM2","active":true,"modules":["budget","prospect"]}');
+  perform public.api_admin_update_user('สมชาย', '{"role":"Sale Rep.","type":"Sale","team":"SM2","active":true,"modules":["prospect"],"name":"สมชาย ใจดี (ชาย)"}');
   perform t.ok((select (u->>'name') from jsonb_array_elements(public.api_admin_users()->'users') u where u->>'id' = 'สมชาย') = 'สมชาย ใจดี (ชาย)', 'แก้ชื่อที่แสดงตอนอนุมัติได้ (ชื่อผู้ใช้ภาษาไทยใช้ได้)');
-  perform t.fails($q$select public.api_admin_update_user('mem2', '{"role":"Member","team":"SM3","active":true,"modules":["prospect"]}')$q$, 'PT400', 'เปลี่ยนทีมบัญชีที่ใช้งานแล้วผ่านหน้านี้ไม่ได้');
-  perform t.fails($q$select public.api_admin_update_user('mem2', '{"role":"Member","team":"SM2","active":true,"modules":["prospect"],"name":"member one"}')$q$, 'PT409', 'ชื่อที่แสดงซ้ำผู้อื่นถูกปฏิเสธ');
-  perform t.denied($q$select public.api_admin_update_user('ceo', '{"role":"CEO","active":true,"modules":["budget","prospect"]}')$q$, 403, 'CEO ถอดสิทธิ์ admin ของตัวเองไม่ได้');
-  perform t.denied($q$select public.api_admin_update_user('ceo', '{"role":"CEO","active":false,"modules":["budget","prospect","admin"]}')$q$, 403, 'CEO ปิดบัญชีตัวเองไม่ได้');
-  perform t.fails($q$select public.api_admin_update_user('nobody', '{"role":"CEO","active":true,"modules":[]}')$q$, 'PT404', 'ผู้ใช้ที่ไม่มีอยู่ -> 404');
+  perform t.fails($q$select public.api_admin_update_user('mem2', '{"role":"Sale Rep.","type":"Sale","team":"SM3","active":true,"modules":["prospect"]}')$q$, 'PT400', 'เปลี่ยนทีมบัญชีที่ใช้งานแล้วผ่านหน้านี้ไม่ได้');
+  perform t.fails($q$select public.api_admin_update_user('mem2', '{"role":"Sale Rep.","type":"Sale","team":"SM2","active":true,"modules":["prospect"],"name":"member one"}')$q$, 'PT409', 'ชื่อที่แสดงซ้ำผู้อื่นถูกปฏิเสธ');
+  perform t.denied($q$select public.api_admin_update_user('ceo', '{"role":"VP","active":true,"modules":["budget","prospect"]}')$q$, 403, 'CEO ถอดสิทธิ์ admin ของตัวเองไม่ได้');
+  perform t.denied($q$select public.api_admin_update_user('ceo', '{"role":"VP","active":false,"modules":["budget","prospect","admin"]}')$q$, 403, 'CEO ปิดบัญชีตัวเองไม่ได้');
+  perform t.fails($q$select public.api_admin_update_user('nobody', '{"role":"VP","active":true,"modules":[]}')$q$, 'PT404', 'ผู้ใช้ที่ไม่มีอยู่ -> 404');
 
   -- ===== 5) สิทธิ์ตามบทบาท =====
   perform t.as_user('mem1');
   r := public.api_me();
-  perform t.ok(r->>'role' = 'Member' and r->>'team' = 'SM1' and (r->>'pending')::int = 0, 'Member เข้าระบบได้ ไม่เห็นจำนวนคำขอ');
+  perform t.ok(r->>'role' = 'Sale Rep.' and r->>'team' = 'SM1' and (r->>'pending')::int = 0, 'Member เข้าระบบได้ ไม่เห็นจำนวนคำขอ');
   perform t.denied('select public.api_admin_users()', 403, 'Member เรียกหน้าแอดมินไม่ได้');
-  perform t.denied($q$select public.api_admin_update_user('mem1', '{"role":"CEO","active":true,"modules":["admin"]}')$q$, 403, 'Member ยกระดับสิทธิ์ตัวเองไม่ได้');
+  perform t.denied($q$select public.api_admin_update_user('mem1', '{"role":"VP","active":true,"modules":["admin"]}')$q$, 403, 'Member ยกระดับสิทธิ์ตัวเองไม่ได้');
   perform t.denied('select public.api_admin_audit()', 403, 'Member อ่าน audit ไม่ได้');
   perform t.denied($q$select public.api_admin_create_team('{"name":"HACK"}')$q$, 403, 'Member สร้างทีมไม่ได้');
   perform t.as_user('mgr1');
@@ -188,7 +188,7 @@ begin
   -- ===== 9) ปิดบัญชี / ปฏิเสธคำขอ =====
   perform t.as_user('ceo');
   perform t.x($q$insert into auth.sessions(user_id) select id from public.profiles where username = 'สมชาย'$q$);
-  perform public.api_admin_update_user('สมชาย', '{"role":"Member","team":"SM2","active":false,"modules":["prospect"]}');
+  perform public.api_admin_update_user('สมชาย', '{"role":"Sale Rep.","type":"Sale","team":"SM2","active":false,"modules":["prospect"]}');
   perform t.ok(t.q($q$select count(*) from auth.sessions s join public.profiles p on p.id = s.user_id where p.username = 'สมชาย'$q$) = '0', 'ปิดบัญชีแล้วเซสชันถูกตัดทันที');
   perform t.as_user('สมชาย');
   perform t.fails('select public.api_me()', 'PT403', 'บัญชีที่ถูกปิดเข้าใช้งานไม่ได้');

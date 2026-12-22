@@ -6,8 +6,10 @@ create or replace function t.hist_n(pid text) returns int language sql security 
 create or replace function t.audit_row(act text) returns public.audit_log language sql security definer as $$
   select * from public.audit_log where action = act order by id desc limit 1
 $$;
+-- ผู้ดูแลทีม (VP/AVP ที่ Admin ให้สิทธิ์ และชื่อผู้ใช้ขึ้นต้น p7sm)
 create or replace function t.sm_of(tm text) returns text language sql security definer as $$
-  select coalesce(p.username, '') from public.teams t left join public.profiles p on p.id = t.sm_id where t.name = tm
+  select coalesce(string_agg(p.username, ',' order by p.username), '') from public.team_access a join public.teams t on t.id = a.team_id join public.profiles p on p.id = a.user_id
+   where t.name = tm and p.username like 'p7sm%'
 $$;
 create or replace function t.ids(arr jsonb) returns text language sql immutable as $$
   select coalesce(string_agg(e->>'id', ',' order by e->>'id'), '') from jsonb_array_elements(arr) e
@@ -21,17 +23,17 @@ begin
     ('P7A', 'T7A', 'TS', 'Group EB', true, 90), ('P7B', 'T7B', 'TS', 'IL', true, 91), ('P7C', 'T7C', 'AC', 'Group EB', true, 92)
   on conflict (id) do nothing;
   perform t.user2('p7admin', 'P7 Admin', 'Admin', null, '{budget,prospect,admin}');
-  perform t.user2('p7ceo', 'P7 CEO', 'CEO', null, '{budget,prospect}');
-  perform t.user2('p7ceoadm', 'P7 CEO Adm', 'CEO', null, '{budget,prospect,admin}');
-  perform t.user2('p7sm', 'P7 SM', 'Senior Manager', null, '{budget,prospect}');
-  perform t.user2('p7sm2', 'P7 SM Two', 'Senior Manager', null, '{budget,prospect}');
-  perform t.user2('p7ma', 'P7 Mgr A', 'Manager', 'T7A', '{budget,prospect}');
-  perform t.user2('p7mb', 'P7 Mgr B', 'Manager', 'T7B', '{budget,prospect}');
-  perform t.user2('p7mc', 'P7 Mgr C', 'Manager', 'T7C', '{budget,prospect,admin}');
-  perform t.user2('p7a1', 'P7 Sale A1', 'Member', 'T7A', '{budget,prospect}');
-  perform t.user2('p7b1', 'P7 Sale B1', 'Member', 'T7B', '{budget,prospect}');
-  perform t.user2('p7c1', 'P7 Sale C1', 'Member', 'T7C', '{budget,prospect}');
-  perform t.user2('p7x1', 'P7 Sale X1', 'Member', 'T7C', '{budget,prospect}');
+  perform t.user2('p7ceo', 'P7 CEO', 'VP', null, '{budget,prospect}');
+  perform t.user2('p7ceoadm', 'P7 CEO Adm', 'VP', null, '{budget,prospect,admin}');
+  perform t.user2('p7sm', 'P7 SM', 'AVP', null, '{budget,prospect}');
+  perform t.user2('p7sm2', 'P7 SM Two', 'AVP', null, '{budget,prospect}');
+  perform t.user2('p7ma', 'P7 Mgr A', 'M', 'T7A', '{budget,prospect}');
+  perform t.user2('p7mb', 'P7 Mgr B', 'M', 'T7B', '{budget,prospect}');
+  perform t.user2('p7mc', 'P7 Mgr C', 'M', 'T7C', '{budget,prospect,admin}');
+  perform t.user2('p7a1', 'P7 Sale A1', 'Sale Rep.', 'T7A', '{budget,prospect}');
+  perform t.user2('p7b1', 'P7 Sale B1', 'Sale Rep.', 'T7B', '{budget,prospect}');
+  perform t.user2('p7c1', 'P7 Sale C1', 'Sale Rep.', 'T7C', '{budget,prospect}');
+  perform t.user2('p7x1', 'P7 Sale X1', 'Sale Rep.', 'T7C', '{budget,prospect}');
   perform t.signup('p7pend', 'P7 Pending', 'Passw0rd!x');
   reset role;
 
@@ -41,64 +43,54 @@ begin
   -- ===== จัดการผู้ใช้: เฉพาะ Admin แต่งตั้งบทบาทระดับสูง / ให้สิทธิ์ admin =====
   perform t.as_user('p7admin');
   r := public.api_admin_users();
-  perform t.ok(r->'roles' = '["Admin","CEO","Senior Manager","Manager","Member"]'::jsonb and (r->>'isAdmin')::boolean, 'Admin เห็นบทบาทครบ 5 แบบ');
+  perform t.ok(r->'roles' = '["Admin","VP","AVP","M","AM","Sale Rep."]'::jsonb and (r->>'isAdmin')::boolean, 'Admin เห็นบทบาทครบ 6 แบบ');
   perform t.as_user('p7mc');
   r := public.api_admin_users();
-  perform t.ok(r->'roles' = '["Manager","Member"]'::jsonb and not (r->>'isAdmin')::boolean, 'ผู้มีสิทธิ์ admin ที่ไม่ใช่ Admin เลือกได้แค่ Manager/Member');
-  perform t.denied($q$select public.api_admin_update_user('p7pend', '{"role":"CEO","team":"","active":true,"modules":["budget"]}')$q$, 403, 'ไม่ใช่ Admin แต่งตั้ง CEO ไม่ได้');
+  perform t.ok(r->'roles' = '["M","AM","Sale Rep."]'::jsonb and not (r->>'isAdmin')::boolean, 'ผู้มีสิทธิ์ admin ที่ไม่ใช่ Admin เลือกได้แค่ Manager/Member');
+  perform t.denied($q$select public.api_admin_update_user('p7pend', '{"role":"VP","team":"","active":true,"modules":["budget"]}')$q$, 403, 'ไม่ใช่ Admin แต่งตั้ง CEO ไม่ได้');
   reset role;
-  perform t.ok(t.audit_last('ADMIN_USER') = 'p7pend | DENIED(admin-only) | role Member->CEO', 'audit DENIED(admin-only)');
+  perform t.ok(t.audit_last('ADMIN_USER') = 'p7pend | DENIED(admin-only) | role Sale Rep.->VP', 'audit DENIED(admin-only)');
   perform t.as_user('p7mc');
-  perform t.denied($q$select public.api_admin_update_user('p7pend', '{"role":"Senior Manager","active":true,"modules":["budget"]}')$q$, 403, 'ไม่ใช่ Admin แต่งตั้ง Senior Manager ไม่ได้');
+  perform t.denied($q$select public.api_admin_update_user('p7pend', '{"role":"AVP","active":true,"modules":["budget"]}')$q$, 403, 'ไม่ใช่ Admin แต่งตั้ง Senior Manager ไม่ได้');
   perform t.denied($q$select public.api_admin_update_user('p7pend', '{"role":"Admin","active":true,"modules":["admin"]}')$q$, 403, 'ไม่ใช่ Admin แต่งตั้ง Admin ไม่ได้');
-  perform t.denied($q$select public.api_admin_update_user('p7x1', '{"role":"Member","team":"T7C","active":true,"modules":["budget","prospect","admin"]}')$q$, 403, 'ไม่ใช่ Admin ให้สิทธิ์ admin ไม่ได้');
+  perform t.denied($q$select public.api_admin_update_user('p7x1', '{"role":"Sale Rep.","type":"Sale","team":"T7C","active":true,"modules":["budget","prospect","admin"]}')$q$, 403, 'ไม่ใช่ Admin ให้สิทธิ์ admin ไม่ได้');
   perform t.denied($q$select public.api_admin_update_user('p7admin', '{"role":"Admin","active":true,"modules":["budget","admin"]}')$q$, 403, 'ไม่ใช่ Admin แก้บัญชี Admin ไม่ได้');
-  perform t.denied($q$select public.api_admin_update_user('p7ceo', '{"role":"Member","team":"T7C","active":true,"modules":["budget"]}')$q$, 403, 'ไม่ใช่ Admin ลดบทบาท CEO ไม่ได้');
+  perform t.denied($q$select public.api_admin_update_user('p7ceo', '{"role":"Sale Rep.","type":"Sale","team":"T7C","active":true,"modules":["budget"]}')$q$, 403, 'ไม่ใช่ Admin ลดบทบาท CEO ไม่ได้');
   perform t.denied($q$select public.api_admin_reset_password('p7admin')$q$, 403, 'ไม่ใช่ Admin รีเซ็ตรหัสผ่าน Admin ไม่ได้');
   perform t.denied($q$select public.api_admin_reset_password('p7sm')$q$, 403, 'ไม่ใช่ Admin รีเซ็ตรหัสผ่าน Senior Manager ไม่ได้');
-  r := public.api_admin_update_user('p7pend', '{"role":"Member","team":"T7C","active":true,"modules":["budget","prospect"]}');
-  perform t.ok(r->>'role' = 'Member' and r->>'team' = 'T7C' and not (r->>'pending')::boolean, 'ไม่ใช่ Admin ยังอนุมัติบัญชีเป็น Member ได้');
+  r := public.api_admin_update_user('p7pend', '{"role":"Sale Rep.","type":"Sale","team":"T7C","active":true,"modules":["budget","prospect"]}');
+  perform t.ok(r->>'role' = 'Sale Rep.' and r->>'team' = 'T7C' and not (r->>'pending')::boolean, 'ไม่ใช่ Admin ยังอนุมัติบัญชีเป็น Member ได้');
   r := public.api_admin_reset_password('p7x1');
   perform t.ok(length(r->>'tempPassword') >= 12, 'ไม่ใช่ Admin รีเซ็ตรหัสผ่าน Member ได้');
   perform t.as_user('p7ceoadm');
-  perform t.denied($q$select public.api_admin_update_user('p7x1', '{"role":"CEO","active":true,"modules":["budget"]}')$q$, 403, 'CEO ที่มีสิทธิ์ admin แต่งตั้ง CEO ไม่ได้ (ต้องเป็น Admin)');
+  perform t.denied($q$select public.api_admin_update_user('p7x1', '{"role":"VP","active":true,"modules":["budget"]}')$q$, 403, 'CEO ที่มีสิทธิ์ admin แต่งตั้ง CEO ไม่ได้ (ต้องเป็น Admin)');
 
   perform t.as_user('p7admin');
-  r := public.api_admin_update_user('p7x1', '{"role":"Senior Manager","team":"T7C","active":true,"modules":["budget","prospect"]}');
-  perform t.ok(r->>'role' = 'Senior Manager' and r->>'team' is null, 'Admin แต่งตั้ง Senior Manager ได้ (ไม่สังกัดทีม)');
-  perform t.fails($q$select public.api_admin_update_user('p7x1', '{"role":"Member","team":"","active":true,"modules":["budget","prospect"]}')$q$, 'PT400', 'Member ต้องมีทีม');
+  r := public.api_admin_update_user('p7x1', '{"role":"AVP","team":"T7C","active":true,"modules":["budget","prospect"]}');
+  perform t.ok(r->>'role' = 'AVP' and r->>'team' is null, 'Admin แต่งตั้ง Senior Manager ได้ (ไม่สังกัดทีม)');
+  perform t.fails($q$select public.api_admin_update_user('p7x1', '{"role":"Sale Rep.","type":"Sale","team":"","active":true,"modules":["budget","prospect"]}')$q$, 'PT400', 'Member ต้องมีทีม');
 end $$;
 
 do $$
 declare r jsonb; x jsonb; a public.audit_log; d1 text; d2 text; d3 text; d4 text; d5 text; n int; s numeric; v text; seqv bigint;
 begin
   perform t.as_user('p7admin');
-  r := public.api_admin_update_user('p7x1', '{"role":"Member","team":"T7C","active":true,"modules":["budget","prospect"]}');
-  perform t.ok(r->>'role' = 'Member' and r->>'team' = 'T7C', 'Admin ลด Senior Manager เป็น Member + ทีมได้');
-  perform t.denied($q$select public.api_admin_update_user('p7admin', '{"role":"CEO","active":true,"modules":["budget","prospect","admin"]}')$q$, 403, 'Admin เปลี่ยนบทบาทตัวเองไม่ได้ (กันล็อกตัวเองออก)');
-  r := public.api_admin_update_user('p7ceoadm', '{"role":"CEO","active":true,"modules":["budget","prospect","admin"]}');
+  r := public.api_admin_update_user('p7x1', '{"role":"Sale Rep.","type":"Sale","team":"T7C","active":true,"modules":["budget","prospect"]}');
+  perform t.ok(r->>'role' = 'Sale Rep.' and r->>'team' = 'T7C', 'Admin ลด Senior Manager เป็น Member + ทีมได้');
+  perform t.denied($q$select public.api_admin_update_user('p7admin', '{"role":"VP","active":true,"modules":["budget","prospect","admin"]}')$q$, 403, 'Admin เปลี่ยนบทบาทตัวเองไม่ได้ (กันล็อกตัวเองออก)');
+  r := public.api_admin_update_user('p7ceoadm', '{"role":"VP","active":true,"modules":["budget","prospect","admin"]}');
   perform t.ok(r->'modules' ? 'admin', 'Admin ให้สิทธิ์ admin กับ CEO ได้');
 
-  -- ===== ทีม -> Senior Manager =====
-  r := public.api_admin_teams();
-  perform t.ok((select count(*) from jsonb_array_elements(r->'smCandidates') e where e->>'id' in ('p7sm', 'p7sm2')) = 2, 'รายชื่อ Senior Manager ให้เลือกเป็นผู้ดูแลทีม');
-  perform t.fails_msg($q$select public.api_admin_team_sm('P7A', '{"userId":"p7ma"}')$q$, 'PT400', 'ไม่ใช่ Senior Manager', 'ตั้ง Manager เป็นผู้ดูแลทีมไม่ได้');
-  r := public.api_admin_team_sm('P7A', '{"userId":"p7sm"}');
-  perform t.ok((r->>'changed')::boolean, 'ตั้ง Senior Manager ให้ทีม T7A');
-  perform public.api_admin_team_sm('P7B', '{"userId":"p7sm2"}');
-  r := public.api_admin_team_sm('P7B', '{"userId":"p7sm"}');
+  -- ===== AVP ดูแลหลายทีม (Admin ให้สิทธิ์ที่หน้าผู้ใช้) =====
+  r := public.api_admin_update_user('p7sm', '{"role":"AVP","active":true,"modules":["budget","prospect"],"viewTeams":["T7A","T7B"]}');
+  perform t.ok(r->'viewTeams' = '["T7A","T7B"]'::jsonb, 'Admin ให้สิทธิ์ดูทีม T7A, T7B กับ AVP');
   reset role;
-  perform t.ok(t.sm_of('T7A') = 'p7sm' and t.sm_of('T7B') = 'p7sm' and t.sm_of('T7C') = '', '1 Senior Manager ดูแลได้หลายทีม (T7A, T7B) / ทีมหนึ่งมีผู้ดูแลคนเดียว');
-  a := t.audit_row('TEAM_SM');
-  perform t.ok(a.target = 'T7B' and a.detail = 'Senior Manager P7 SM Two -> P7 SM' and a.before->>'sm' = 'P7 SM Two' and a.after->>'sm' = 'P7 SM', 'audit TEAM_SM มีข้อมูลก่อน/หลัง');
+  perform t.ok(t.sm_of('T7A') = 'p7sm' and t.sm_of('T7B') = 'p7sm' and t.sm_of('T7C') = '', '1 AVP ดูแลได้หลายทีม');
+  a := t.audit_row('ADMIN_USER');
+  perform t.ok(a.target = 'p7sm' and a.detail like '%ทีมที่ดูได้ -->T7A,T7B%' and a.before->'viewTeams' = '[]'::jsonb and a.after->'viewTeams' = '["T7A","T7B"]'::jsonb, 'audit การให้สิทธิ์ดูทีม มีข้อมูลก่อน/หลัง');
   perform t.as_user('p7admin');
   r := public.api_admin_teams();
-  perform t.ok((select e->'sm'->>'id' from jsonb_array_elements(r->'teams') e where e->>'name' = 'T7A') = 'p7sm', 'หน้าทีมแสดง Senior Manager ของทีม');
-  perform t.as_user('p7mc');
-  r := public.api_admin_team_sm('P7C', '{"userId":"p7sm2"}');
-  perform public.api_admin_team_sm('P7C', '{"userId":""}');
-  reset role;
-  perform t.ok(t.sm_of('T7C') = '', 'ล้างผู้ดูแลทีมได้ (userId ว่าง)');
+  perform t.ok((select count(*) from jsonb_array_elements(r->'teams') e, jsonb_array_elements(e->'leaders') l where e->>'name' = 'T7A' and l->>'id' = 'p7sm' and l->>'role' = 'AVP') = 1, 'หน้าทีมแสดง VP/AVP ผู้ดูแลของทีม');
 
   -- ===== Prospect: ขอบเขตตามบทบาท =====
   d1 := t.deal('p7a1', 'บริษัท เจ็ดเอ จำกัด');
@@ -209,7 +201,7 @@ begin
 
   -- เปลี่ยนเป็นบทบาทที่ไม่สังกัดทีมไม่ได้ ถ้ายังมีดีลเปิด
   perform t.as_user('p7admin');
-  perform t.denied($q$select public.api_admin_update_user('p7c1', '{"role":"Senior Manager","active":true,"modules":["budget","prospect"]}')$q$, 409, 'Sales ที่มีดีลเปิดเปลี่ยนเป็น Senior Manager ไม่ได้');
+  perform t.denied($q$select public.api_admin_update_user('p7c1', '{"role":"AVP","active":true,"modules":["budget","prospect"]}')$q$, 409, 'Sales ที่มีดีลเปิดเปลี่ยนเป็น Senior Manager ไม่ได้');
 end $$;
 
 do $$
@@ -262,21 +254,20 @@ begin
   -- ===== รวมยอดตามโครงสร้าง (ไม่นับซ้ำ) =====
   r := public.api_bgt_performance('{"year":"2033","month":"1","period":"month"}');
   perform t.ok(r->>'scope' = 'company' and r->'exec' is not null and r->'exec' <> 'null'::jsonb, 'Admin: ขอบเขตทั้งบริษัท + สรุปผู้บริหาร');
-  x := t.row_of(r->'sms', 'sm', 'P7 SM');
+  x := t.row_of(r->'leaders', 'name', 'P7 SM');
   perform t.ok(x->'teams' = '["T7A","T7B"]'::jsonb and (x->>'budgetPrem')::numeric = 150 and (x->>'actualPrem')::numeric = 120 and (x->>'achPrem')::numeric = 80,
                'รวมยอดระดับ Senior Manager = ผลรวมของทีมที่ดูแล (เป้า 150 / ยอด 120 / 80%)');
-  select coalesce(sum((e->>'budgetPrem')::numeric), 0), coalesce(sum((e->>'actualPrem')::numeric), 0) into s, s2 from jsonb_array_elements(r->'sms') e;
-  perform t.ok(s = (r->'prem'->>'budget')::numeric and s2 = (r->'prem'->>'actual')::numeric, 'ผลรวมทุกกลุ่ม Senior Manager = ยอดรวมบริษัท (ไม่นับซ้ำ ไม่ตกหล่น)');
-  perform t.ok((select count(*) from jsonb_array_elements(r->'sms') e where e->'teams' ? 'T7A') = 1, 'ทีมหนึ่งอยู่ในกลุ่มเดียว');
-  x := t.row_of(r->'sms', 'sm', '');
-  perform t.ok(x->'teams' ? 'T7C', 'ทีมที่ไม่มี Senior Manager อยู่กลุ่ม "ไม่มีผู้ดูแล"');
+  select coalesce(sum((e->>'budgetPrem')::numeric), 0), coalesce(sum((e->>'actualPrem')::numeric), 0) into s, s2 from jsonb_array_elements(r->'teams') e;
+  perform t.ok(s = (r->'prem'->>'budget')::numeric and s2 = (r->'prem'->>'actual')::numeric, 'ผลรวมทุกทีม = ยอดรวมบริษัท (ไม่นับซ้ำ ไม่ตกหล่น)');
+  x := t.row_of(r->'leaders', 'name', 'P7 CEO');
+  perform t.ok(x->'teams' @> '["T7A","T7B","T7C"]'::jsonb and x->>'role' = 'VP' and (x->>'budgetPrem')::numeric = 180, 'ทีมที่มีผู้ดูแลหลายคน: แต่ละคนได้ยอดเต็มของทีมตน ไม่กระทบยอดบริษัท');
   x := t.row_of(r->'teams', 'team', 'T7A');
-  perform t.ok(x->>'manager' = 'P7 Mgr A' and x->>'sm' = 'P7 SM', 'แถวทีมแสดง Manager และ Senior Manager');
+  perform t.ok(x->>'manager' = 'P7 Mgr A' and x->'leaders' ? 'P7 SM' and x->'leaders' ? 'P7 CEO', 'แถวทีมแสดง M และ VP/AVP ผู้ดูแล');
 
   perform t.as_user('p7sm');
   r := public.api_bgt_performance('{"year":"2033","month":"1","period":"month"}');
   perform t.ok(r->>'scope' = 'group' and (select jsonb_agg(e->>'team') from jsonb_array_elements(r->'teams') e) = '["T7A","T7B"]'::jsonb
-               and (r->'prem'->>'budget')::numeric = 150 and (r->'prem'->>'actual')::numeric = 120 and r->'sms' = '[]'::jsonb and r->'exec' = 'null'::jsonb,
+               and (r->'prem'->>'budget')::numeric = 150 and (r->'prem'->>'actual')::numeric = 120 and r->'leaders' = '[]'::jsonb and r->'exec' = 'null'::jsonb,
                'Senior Manager: ยอดรวม = ทีมในความรับผิดชอบเท่านั้น');
   perform t.denied($q$select public.api_bgt_performance('{"year":"2033","month":"1","team":"T7C"}')$q$, 403, 'Senior Manager ดูผลงานทีมอื่นไม่ได้');
   r := public.api_bgt_performance('{"year":"2033","month":"1","team":"T7B"}');
@@ -290,13 +281,12 @@ begin
   perform t.ok(r->>'scope' = 'self' and (r->'prem'->>'budget')::numeric = 20 and (r->'prem'->>'actual')::numeric = 40, 'Sales: เฉพาะของตัวเอง (เป้ารายบุคคล)');
   perform t.as_user('p7ceo');
   r := public.api_bgt_performance('{"year":"2033","month":"1","period":"month"}');
-  perform t.ok(r->>'scope' = 'company' and t.row_of(r->'sms', 'sm', 'P7 SM') is not null, 'CEO เห็นรวมยอดตาม Senior Manager');
+  perform t.ok(r->>'scope' = 'company' and t.row_of(r->'leaders', 'name', 'P7 SM') is not null, 'CEO เห็นรวมยอดตาม Senior Manager');
 
   -- ===== ลด Senior Manager -> ปลดออกจากทีมที่ดูแล =====
   perform t.as_user('p7admin');
-  perform public.api_admin_update_user('p7sm2', '{"role":"Senior Manager","active":true,"modules":["budget"]}');
-  perform public.api_admin_team_sm('P7C', '{"userId":"p7sm2"}');
-  perform public.api_admin_update_user('p7sm2', '{"role":"Member","team":"T7C","active":true,"modules":["budget"]}');
+  perform public.api_admin_update_user('p7sm2', '{"role":"AVP","active":true,"modules":["budget"],"viewTeams":["T7C"]}');
+  perform public.api_admin_update_user('p7sm2', '{"role":"Sale Rep.","type":"Sale","team":"T7C","active":true,"modules":["budget"]}');
   reset role;
   perform t.ok(t.sm_of('T7C') = '', 'เลิกเป็น Senior Manager -> ทีมที่เคยดูแลไม่มีผู้ดูแล');
 end $$;

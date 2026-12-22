@@ -16,10 +16,10 @@ create table if not exists public.teams (
 create unique index if not exists teams_name_norm on public.teams (upper(regexp_replace(name, '\s', '', 'g')));
 
 create table if not exists public.profiles (
-  id           uuid primary key references auth.users(id) on delete cascade,
+  id           uuid primary key,   -- = auth.users.id (ลบตามกันด้วยทริกเกอร์ใน 02 ไม่ใช้ foreign key เพราะบัญชีที่ลบแล้วแต่มีงานต้องเก็บชื่อไว้)
   username     text not null,
   name         text not null,
-  role         text not null default 'Member',
+  role         text not null default 'Sale Rep.',
   team         text references public.teams(name) on update cascade on delete restrict,
   modules      text[] not null default '{}',
   active       boolean not null default false,
@@ -30,7 +30,6 @@ create table if not exists public.profiles (
   constraint profiles_modules_valid check (modules <@ array['budget','prospect','admin']::text[])
 );
 create unique index if not exists profiles_username_uq on public.profiles (username);
-create unique index if not exists profiles_name_ci_uq on public.profiles (lower(name));
 
 create table if not exists public.ui_config (
   key   text primary key,
@@ -48,12 +47,42 @@ create table if not exists public.audit_log (
 );
 create index if not exists audit_log_at_idx on public.audit_log (at desc);
 
--- ระยะที่ 7: บทบาท Admin / Senior Manager + ทีมขึ้นกับ Senior Manager + audit แสดงข้อมูลก่อน/หลังแก้ไข (รันซ้ำได้)
--- บทบาท: Admin (จัดการผู้ใช้ เห็นทุกทีม ไม่แก้ Budget) / CEO / Senior Manager (ดูแลหลายทีม) / Manager (1 ทีม) / Member (= Sales)
+-- ระยะที่ 8: ตำแหน่ง Admin / VP / AVP / M / AM / Sale Rep. + Type (AE/Sale) + สิทธิ์ดูรายทีมของ VP/AVP + ลบบัญชี (รันซ้ำได้)
+-- Admin = ดูแลระบบ เห็นทุกทีม ไม่แก้ Budget / VP, AVP = เฉพาะทีมที่ Admin ให้สิทธิ์ (ตาราง team_access) / M = ทีมตัวเอง / AM, Sale Rep. = งานตัวเอง
+alter table public.profiles add column if not exists sales_type text;
+alter table public.profiles add column if not exists deleted_at timestamptz;   -- บัญชีที่ลบแล้วแต่มีดีล/ยอดเดิมอ้างอิง (เก็บแค่ชื่อ เข้าระบบไม่ได้)
+alter table public.profiles alter column role set default 'Sale Rep.';
+alter table public.profiles drop constraint if exists profiles_id_fkey;
+alter table public.profiles drop constraint if exists profiles_sales_type_check;
+alter table public.profiles add constraint profiles_sales_type_check check (sales_type in ('AE', 'Sale'));
+-- ชื่อที่แสดงห้ามซ้ำเฉพาะบัญชีที่ยังอยู่
+drop index if exists public.profiles_name_ci_uq;
+create unique index if not exists profiles_name_live_uq on public.profiles (lower(name)) where deleted_at is null;
+
+-- ทีมที่ VP / AVP แต่ละคนดูแล (Admin เป็นผู้ให้สิทธิ์; ไม่มีแถว = ไม่เห็นข้อมูลทีมใดเลย)
+create table if not exists public.team_access (
+  user_id  uuid not null references public.profiles(id) on delete cascade,
+  team_id  text not null references public.teams(id) on delete cascade,
+  primary key (user_id, team_id)
+);
+create index if not exists team_access_team_idx on public.team_access (team_id);
+
+-- ย้ายตำแหน่งเดิม -> ใหม่: CEO -> VP, Senior Manager -> AVP, Manager -> M, Member -> Sale Rep.
+-- (หยุดทริกเกอร์ประวัติก่อน เพราะเปลี่ยนแค่ชื่อตำแหน่ง ไม่ใช่การย้าย; 06_budget.sql สร้างทริกเกอร์กลับ)
+drop trigger if exists profiles_hist on public.profiles;
 alter table public.profiles drop constraint if exists profiles_role_check;
-alter table public.profiles add constraint profiles_role_check check (role in ('Admin', 'CEO', 'Senior Manager', 'Manager', 'Member'));
--- Senior Manager ผู้ดูแลทีม (1 SM ดูแลได้หลายทีม = หลาย Manager / 1 ทีมขึ้นกับ SM ได้ 1 คน จึงรวมยอดตามโครงสร้างได้โดยไม่นับซ้ำ)
-alter table public.teams add column if not exists sm_id uuid references public.profiles(id) on delete set null;
+do $$
+begin
+  if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'teams' and column_name = 'sm_id') then
+    execute 'insert into public.team_access(user_id, team_id) select sm_id, id from public.teams where sm_id is not null on conflict do nothing';
+    alter table public.teams drop column sm_id;
+  end if;
+end $$;
+update public.profiles set role = case role when 'CEO' then 'VP' when 'Senior Manager' then 'AVP' when 'Manager' then 'M' when 'Member' then 'Sale Rep.' end
+  where role in ('CEO', 'Senior Manager', 'Manager', 'Member');
+alter table public.profiles add constraint profiles_role_check check (role in ('Admin', 'VP', 'AVP', 'M', 'AM', 'Sale Rep.'));
+
+-- ระยะที่ 7: audit แสดงข้อมูลก่อน/หลังแก้ไข
 alter table public.audit_log add column if not exists before jsonb;
 alter table public.audit_log add column if not exists after jsonb;
 
@@ -61,6 +90,7 @@ alter table public.teams     enable row level security;
 alter table public.profiles  enable row level security;
 alter table public.ui_config enable row level security;
 alter table public.audit_log enable row level security;
+alter table public.team_access enable row level security;
 -- ไม่สร้าง policy ใดๆ = ผู้ใช้ที่เข้าผ่าน API (anon/authenticated) อ่าน/เขียนตารางตรงๆ ไม่ได้เลย
-revoke all on public.teams, public.profiles, public.ui_config, public.audit_log from anon, authenticated;
+revoke all on public.teams, public.profiles, public.ui_config, public.audit_log, public.team_access from anon, authenticated;
 revoke all on sequence public.audit_log_id_seq from anon, authenticated;

@@ -24,12 +24,12 @@ begin
   insert into public.teams(id, name, division, product, active, ord) values
     ('P5A', 'T5A', 'TS', 'Group EB', true, 80), ('P5B', 'T5B', 'AC', 'Group EB', true, 81), ('P5I', 'T5I', 'TS', 'IL', true, 82), ('P5X', 'T5X', 'TS', 'Group EB', false, 83)
   on conflict (id) do nothing;
-  perform t.user2('p5ceo', 'P5 CEO', 'CEO', null, '{budget,prospect,admin}');
-  perform t.user2('p5ma', 'P5 Mgr A', 'Manager', 'T5A', '{budget,prospect}');
-  perform t.user2('p5a1', 'P5 Sale One', 'Member', 'T5A', '{budget,prospect}');
-  perform t.user2('p5a2', 'P5 Sale Two', 'Member', 'T5A', '{budget,prospect}');
-  perform t.user2('p5b1', 'P5 Sale B', 'Member', 'T5B', '{budget,prospect}');
-  perform t.user2('p5noadm', 'P5 No Admin', 'Member', 'T5B', '{prospect}');
+  perform t.user2('p5ceo', 'P5 CEO', 'VP', null, '{budget,prospect,admin}');
+  perform t.user2('p5ma', 'P5 Mgr A', 'M', 'T5A', '{budget,prospect}');
+  perform t.user2('p5a1', 'P5 Sale One', 'Sale Rep.', 'T5A', '{budget,prospect}');
+  perform t.user2('p5a2', 'P5 Sale Two', 'Sale Rep.', 'T5A', '{budget,prospect}');
+  perform t.user2('p5b1', 'P5 Sale B', 'Sale Rep.', 'T5B', '{budget,prospect}');
+  perform t.user2('p5noadm', 'P5 No Admin', 'Sale Rep.', 'T5B', '{prospect}');
   reset role;
 
   -- ===== ตัวช่วยอ่านค่าเซลล์ =====
@@ -152,7 +152,7 @@ begin
   perform t.ok(t.last_ph(p.id) = 'P5 CEO: นำเข้าจาก Excel (batch #' || b1 || ')', 'ประวัติดีล: นำเข้าจาก Excel');
   p := t.p5('Co Two');
   u := t.prof_like('imp.unknown-person.t5a%');
-  perform t.ok(u.id is not null and u.placeholder and not u.active and not u.pending and u.role = 'Member' and u.team = 'T5A' and u.name = 'Unknown Person'
+  perform t.ok(u.id is not null and u.placeholder and not u.active and not u.pending and u.role = 'Sale Rep.' and u.team = 'T5A' and u.name = 'Unknown Person'
                and u.modules = array['budget','prospect'], 'สร้างบัญชีรอเปิดใช้ (placeholder) ให้ชื่อใหม่');
   perform t.ok(p.owner_id = u.id and p.sales = 'Unknown Person' and p.status = 'Renew Business' and p.products = 'CO-OP' and p.month = '12' and p.eff_date = date '2025-12-09'
                and p.insurer_quot = array['NewIns'] and p.insurer is null and p.est_premium = 2000.5, 'ดีลของบัญชีใหม่ + ชื่อบริษัทประกันที่ยืนยัน');
@@ -304,7 +304,7 @@ begin
   ]}$j$;
   x := t.imp('p5ceo', 'analyze', ra, sa);
   perform t.ok(x->'owners'->'unresolved' @> '[{"key":"nobody here","count":2,"teams":["T5A"]}]' and t.has(x->'blocking', 'มีชื่อเซลส์ที่ยังจับคู่ไม่ได้ 1 ชื่อ'), 'Actual: เซลส์ที่จับคู่ไม่ได้');
-  perform t.ok((select bool_and(e->>'role' = 'Member') from jsonb_array_elements(x->'owners'->'unresolved'->0->'suggestions') e), 'Actual: ตัวเลือก = Member ทุกทีม');
+  perform t.ok((select bool_and(e->>'role' in ('AM', 'Sale Rep.')) from jsonb_array_elements(x->'owners'->'unresolved'->0->'suggestions') e), 'Actual: ตัวเลือก = Member ทุกทีม');
   x := t.imp('p5ceo', 'analyze', jsonb_set(ra, '{ownerMap}', '{"nobody here":"p5a2"}'), sa);
   perform t.ok((x->>'canCommit')::boolean and x->'counts'->>'read' = '3' and x->'counts'->>'valid' = '3' and x->'counts'->>'toAdd' = '4', 'Actual: 3 แถว → 4 รายการ (รายเดือน)');
   x := t.imp('p5ceo', 'commit', jsonb_set(ra, '{ownerMap}', '{"nobody here":"p5a2"}') || '{"confirm":true}', sa);

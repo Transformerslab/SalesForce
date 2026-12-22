@@ -41,24 +41,33 @@ create or replace function public._has(u public.profiles, m text) returns boolea
   select m = any(u.modules)
 $$;
 
--- ---------- ขอบเขตตามบทบาท (ระยะที่ 7) ----------
--- เห็นข้อมูลทุกทีม: CEO และ Admin
-create or replace function public._sees_all(u public.profiles) returns boolean language sql immutable as $$
-  select u.role in ('CEO', 'Admin')
-$$;
--- บทบาทที่ไม่สังกัดทีม
+-- ---------- ขอบเขตตามตำแหน่ง (ระยะที่ 8) ----------
+-- ตำแหน่งที่ไม่สังกัดทีม
 create or replace function public._teamless(p_role text) returns boolean language sql immutable as $$
-  select p_role in ('Admin', 'CEO', 'Senior Manager')
+  select p_role in ('Admin', 'VP', 'AVP')
 $$;
--- บทบาทที่ตั้ง/แต่งตั้งได้เฉพาะ Admin (รวมถึงการให้สิทธิ์ admin)
+-- ตำแหน่งที่ตั้ง/แต่งตั้งได้เฉพาะ Admin (รวมถึงการให้สิทธิ์ admin)
 create or replace function public._senior_role(p_role text) returns boolean language sql immutable as $$
-  select p_role in ('Admin', 'CEO', 'Senior Manager')
+  select p_role in ('Admin', 'VP', 'AVP')
 $$;
--- ทีมที่อยู่ในความรับผิดชอบ: CEO/Admin = ทุกทีม / Senior Manager = ทีมที่ตั้งให้ขึ้นกับตน / Manager, Member = ทีมของตัวเอง
+-- ตำแหน่งที่เห็นเฉพาะงานของตัวเอง
+create or replace function public._is_sales(p_role text) returns boolean language sql immutable as $$
+  select p_role in ('AM', 'Sale Rep.')
+$$;
+-- ตำแหน่งที่สังกัดทีมและถือดีลได้
+create or replace function public._team_role(p_role text) returns boolean language sql immutable as $$
+  select p_role in ('M', 'AM', 'Sale Rep.')
+$$;
+-- ทีมที่อยู่ในความรับผิดชอบ: Admin = ทุกทีม / VP, AVP = ทีมที่ Admin ให้สิทธิ์ / M, AM, Sale Rep. = ทีมของตัวเอง
 create or replace function public._scope_teams(u public.profiles) returns text[] language sql stable security definer set search_path = public, pg_temp as $$
-  select case when u.role in ('CEO', 'Admin') then coalesce((select array_agg(t.name order by t.ord, t.name) from public.teams t), '{}'::text[])
-              when u.role = 'Senior Manager' then coalesce((select array_agg(t.name order by t.ord, t.name) from public.teams t where t.sm_id = u.id), '{}'::text[])
+  select case when u.role = 'Admin' then coalesce((select array_agg(t.name order by t.ord, t.name) from public.teams t), '{}'::text[])
+              when u.role in ('VP', 'AVP') then coalesce((select array_agg(t.name order by t.ord, t.name) from public.teams t join public.team_access a on a.team_id = t.id and a.user_id = u.id), '{}'::text[])
               when u.team is null then '{}'::text[] else array[u.team] end
+$$;
+-- เห็นข้อมูลทั้งบริษัท: Admin หรือ VP/AVP ที่ได้สิทธิ์ครบทุกทีม (มีทีมใหม่ที่ยังไม่ให้สิทธิ์ = ไม่ครบ)
+create or replace function public._sees_all(u public.profiles) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select u.role = 'Admin' or (u.role in ('VP', 'AVP')
+    and not exists (select 1 from public.teams t where not exists (select 1 from public.team_access a where a.team_id = t.id and a.user_id = u.id)))
 $$;
 
 -- ข้อควรระวัง: ถ้าฟังก์ชัน "raise exception" ธุรกรรมทั้งหมดถูกย้อนกลับ รวมถึงบรรทัด audit log ที่เพิ่งเขียน
@@ -122,7 +131,7 @@ begin
     perform public._fail('PT429', 'มีคำขอรออนุมัติมากเกินไป กรุณาติดต่อผู้ดูแลระบบ');
   end if;
   if exists (select 1 from public.profiles where username = un) then perform public._fail('PT409', 'ชื่อผู้ใช้นี้ถูกใช้แล้ว'); end if;
-  if exists (select 1 from public.profiles where lower(name) = lower(nm)) then
+  if exists (select 1 from public.profiles where lower(name) = lower(nm) and deleted_at is null) then
     perform public._fail('PT409', 'ชื่อที่แสดงนี้ซ้ำกับผู้ใช้อื่น กรุณาเติมให้ต่างกัน (เช่น เพิ่มชื่อเล่น)');
   end if;
   return jsonb_build_object('email', public._email_for(un), 'username', un, 'name', nm);
@@ -137,7 +146,7 @@ begin
   if new.email is distinct from public._email_for(un) then perform public._fail('PT400', 'อีเมลภายในไม่ตรงกับชื่อผู้ใช้'); end if;
   if (select count(*) from public.profiles where pending) >= 50 then perform public._fail('PT429', 'มีคำขอรออนุมัติมากเกินไป'); end if;
   insert into public.profiles(id, username, name, role, team, modules, active, pending, must_change)
-  values (new.id, un, nm, 'Member', null, '{}', false, true, false);
+  values (new.id, un, nm, 'Sale Rep.', null, '{}', false, true, false);
   insert into public.audit_log(usr, action, target, result, detail) values (un, 'REGISTER', un, 'OK', 'รอผู้ดูแลอนุมัติ');
   return new;
 end $$;
@@ -145,8 +154,18 @@ end $$;
 drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created after insert on auth.users for each row execute function public._on_auth_user_created();
 
+-- ลบบัญชีล็อกอิน -> ลบโปรไฟล์ตาม (แทน foreign key cascade) ยกเว้นบัญชีที่ตั้ง deleted_at ไว้ (เก็บชื่อให้ดีล/ยอดเดิม)
+create or replace function public._on_auth_user_deleted() returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  delete from public.profiles where id = old.id and deleted_at is null;
+  return old;
+end $$;
+drop trigger if exists on_auth_user_deleted on auth.users;
+create trigger on_auth_user_deleted after delete on auth.users for each row execute function public._on_auth_user_deleted();
+
 create or replace function public._me_view(u public.profiles) returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
-  select jsonb_build_object('id', u.username, 'name', u.name, 'role', u.role, 'team', u.team, 'modules', to_jsonb(u.modules),
+  select jsonb_build_object('id', u.username, 'name', u.name, 'role', u.role, 'team', u.team, 'type', u.sales_type, 'modules', to_jsonb(u.modules),
+    'scopeTeams', to_jsonb(public._scope_teams(u)), 'seesAll', public._sees_all(u),
     'mustChange', u.must_change,
     'pending', case when 'admin' = any(u.modules) then (select count(*) from public.profiles where pending) else 0 end)
 $$;

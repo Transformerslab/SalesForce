@@ -7,6 +7,8 @@ begin
   perform t.signup(un, nm, 'Passw0rd!x');
   reset role;
   update public.profiles set role = rl, team = tm, modules = mods, active = true, pending = false where username = un;
+  -- VP ในชุดทดสอบได้สิทธิ์ทุกทีมที่มีตอนนั้น (เห็นเท่ากับ CEO เดิม)
+  if rl = 'VP' then insert into public.team_access(user_id, team_id) select p.id, x.id from public.profiles p, public.teams x where p.username = un; end if;
 end $$;
 -- id ของดีลจากชื่อบริษัท (อ่านด้วยสิทธิ์เจ้าของ)
 create or replace function t.pid(co text) returns text language sql security definer as $$ select id from public.prospects where company = co order by seq limit 1 $$;
@@ -20,13 +22,13 @@ begin
   insert into public.teams(id, name, division, product, active, ord) values
     ('P2A', 'T2A', 'TS', 'Group EB', true, 50), ('P2B', 'T2B', 'TS', 'Group EB', true, 51), ('P2C', 'T2C', 'TS', 'IL', false, 52)
   on conflict (id) do nothing;
-  perform t.user2('p2ceo', 'P2 CEO', 'CEO', null, '{budget,prospect,admin}');
-  perform t.user2('p2ma', 'P2 Mgr A', 'Manager', 'T2A', '{budget,prospect}');
-  perform t.user2('p2a1', 'P2 Sale A1', 'Member', 'T2A', '{budget,prospect}');
-  perform t.user2('p2a2', 'P2 Sale A2', 'Member', 'T2A', '{budget,prospect}');
-  perform t.user2('p2mb', 'P2 Mgr B', 'Manager', 'T2B', '{budget,prospect}');
-  perform t.user2('p2b1', 'P2 Sale B1', 'Member', 'T2B', '{budget,prospect}');
-  perform t.user2('p2nomod', 'P2 No Module', 'Member', 'T2B', '{budget}');
+  perform t.user2('p2ceo', 'P2 CEO', 'VP', null, '{budget,prospect,admin}');
+  perform t.user2('p2ma', 'P2 Mgr A', 'M', 'T2A', '{budget,prospect}');
+  perform t.user2('p2a1', 'P2 Sale A1', 'Sale Rep.', 'T2A', '{budget,prospect}');
+  perform t.user2('p2a2', 'P2 Sale A2', 'Sale Rep.', 'T2A', '{budget,prospect}');
+  perform t.user2('p2mb', 'P2 Mgr B', 'M', 'T2B', '{budget,prospect}');
+  perform t.user2('p2b1', 'P2 Sale B1', 'Sale Rep.', 'T2B', '{budget,prospect}');
+  perform t.user2('p2nomod', 'P2 No Module', 'Sale Rep.', 'T2B', '{budget}');
   perform t.signup('p2pend', 'P2 Pending', 'Passw0rd!x');   -- ยังไม่อนุมัติ
   reset role;
 
@@ -308,7 +310,7 @@ begin
   perform t.as_user('p2ceo');
   x := (select u from jsonb_array_elements(public.api_admin_users()->'users') u where u->>'id' = 'p2a1');
   perform t.ok((x->>'openDeals')::int = 5, 'จัดการผู้ใช้: นับดีลที่ยังเปิดอยู่ (รวม Non-active) = 5');
-  perform t.denied($q$select public.api_admin_update_user('p2a1', '{"role":"Member","team":"T2A","active":false,"modules":["budget","prospect"]}')$q$, 409, 'ปิดบัญชีที่ยังมีดีลเปิดอยู่ไม่ได้');
+  perform t.denied($q$select public.api_admin_update_user('p2a1', '{"role":"Sale Rep.","type":"Sale","team":"T2A","active":false,"modules":["budget","prospect"]}')$q$, 409, 'ปิดบัญชีที่ยังมีดีลเปิดอยู่ไม่ได้');
   r := (select tm from jsonb_array_elements(public.api_admin_teams()->'teams') tm where tm->>'name' = 'T2A');
   perform t.ok((r->'refs'->>'deals')::int = 8 and (r->'refs'->>'openDeals')::int = 6 and not (r->>'canDelete')::boolean, 'ทีม: นับดีล/ดีลเปิด และลบทีมที่มีดีลไม่ได้');
   perform t.denied($q$select public.api_admin_delete_team('P2A')$q$, 409, 'ลบทีมที่มีดีลไม่ได้');

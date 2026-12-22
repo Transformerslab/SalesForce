@@ -1,4 +1,4 @@
--- Sales Force on Supabase -- 07: ย้ายลูกทีม (ตั้งล่วงหน้าได้) / เปลี่ยน Manager / โอนดีล / เรียงลำดับทีม
+-- Sales Force on Supabase -- 07: ย้ายลูกทีม (ตั้งล่วงหน้าได้) / เปลี่ยน M / โอนดีล / เรียงลำดับทีม
 -- สเปก: reference/server.cs (DoMove, ApplyDue, EffHists, /api/admin/teams*, /api/admin/users/{id}/transfer-deals)
 -- ไฟล์นี้แทนที่ _me (เพิ่มการใช้การย้ายที่ถึงเดือนแล้ว), _eff_hists, _team_refs, _team_ref_total และ api_admin_teams ของไฟล์ก่อนหน้า
 
@@ -100,10 +100,10 @@ begin
   select * into mv from public.team_moves where id = p_move for update;
   select * into m from public.profiles where id = mv.user_id for update;
   if not found then return 'ไม่พบผู้ใช้'; end if;
-  if m.team is distinct from mv.from_team or m.role <> 'Member' then return 'ทีม/บทบาทปัจจุบันของผู้ใช้เปลี่ยนไปแล้ว'; end if;
+  if m.team is distinct from mv.from_team or not public._is_sales(m.role) then return 'ทีม/บทบาทปัจจุบันของผู้ใช้เปลี่ยนไปแล้ว'; end if;
   select count(*) into n_open from public.prospects where owner_id = m.id and public._tracked(probability);
   if n_open > 0 and mv.deal_mode = 'stay' then
-    select * into dt from public.profiles x where x.id = mv.deal_to and x.active and not x.pending and x.role in ('Member', 'Manager')
+    select * into dt from public.profiles x where x.id = mv.deal_to and x.active and not x.pending and public._team_role(x.role)
       and x.team = mv.from_team and x.id <> m.id;
     if not found then return 'ผู้รับโอนดีลไม่อยู่ในทีมเดิมหรือถูกปิดบัญชีแล้ว'; end if;
   end if;
@@ -189,21 +189,19 @@ begin
     'month', public._cur_ym(),
     'teams', coalesce((select jsonb_agg(jsonb_build_object(
         'id', t.id, 'name', t.name, 'division', t.division, 'product', t.product, 'active', t.active, 'order', t.ord,
-        'manager', (select jsonb_build_object('id', m.username, 'name', m.name) from public.profiles m
-                    where m.role = 'Manager' and m.team = t.name and not m.pending and m.active order by m.created_at, m.username limit 1),
-        'sm', (select jsonb_build_object('id', s.username, 'name', s.name, 'active', s.active) from public.profiles s where s.id = t.sm_id),
-        'members', coalesce((select jsonb_agg(jsonb_build_object('id', m.username, 'name', m.name, 'active', m.active, 'placeholder', m.placeholder, 'openDeals', public._open_deals(m.username)) order by m.username)
-                              from public.profiles m where m.role = 'Member' and m.team = t.name and not m.pending), '[]'::jsonb),
+        'manager', (select jsonb_build_object('id', m.username, 'name', m.name, 'type', m.sales_type) from public.profiles m
+                    where m.role = 'M' and m.team = t.name and not m.pending and m.active order by m.created_at, m.username limit 1),
+        'leaders', coalesce((select jsonb_agg(jsonb_build_object('id', s.username, 'name', s.name, 'role', s.role) order by s.role desc, s.name)
+                             from public.team_access a join public.profiles s on s.id = a.user_id where a.team_id = t.id and s.role in ('VP', 'AVP') and s.active), '[]'::jsonb),
+        'members', coalesce((select jsonb_agg(jsonb_build_object('id', m.username, 'name', m.name, 'role', m.role, 'type', m.sales_type, 'active', m.active, 'placeholder', m.placeholder, 'openDeals', public._open_deals(m.username)) order by m.username)
+                              from public.profiles m where public._is_sales(m.role) and m.team = t.name and not m.pending), '[]'::jsonb),
         'refs', public._team_refs(t.name), 'canDelete', public._team_ref_total(t.name) = 0) order by t.ord, t.name) from public.teams t), '[]'::jsonb),
     'moves', coalesce((select jsonb_agg(public._move_view(x) order by x.id desc) from (select * from public.team_moves order by id desc limit 100) x), '[]'::jsonb),
-    'history', coalesce((select jsonb_agg(jsonb_build_object('kind', h.kind, 'userId', p.username, 'userName', p.name, 'team', h.team, 'from', h.from_ym, 'to', h.to_ym)
+    'history', coalesce((select jsonb_agg(jsonb_build_object('kind', h.kind, 'userId', p.username, 'userName', p.name || case when p.deleted_at is not null then ' (ลบแล้ว)' else '' end, 'team', h.team, 'from', h.from_ym, 'to', h.to_ym)
                                           order by p.username, h.from_ym, h.id)
                          from public.member_history h join public.profiles p on p.id = h.user_id), '[]'::jsonb),
     'candidates', coalesce((select jsonb_agg(jsonb_build_object('id', x.username, 'name', x.name, 'role', x.role, 'team', x.team) order by x.username)
-                             from public.profiles x where not public._teamless(x.role) and not x.pending and x.active and x.team is not null), '[]'::jsonb),
-    -- Senior Manager ที่เลือกเป็นผู้ดูแลทีมได้ (1 ทีมขึ้นกับ SM ได้ 1 คน / 1 SM ดูแลได้หลายทีม)
-    'smCandidates', coalesce((select jsonb_agg(jsonb_build_object('id', x.username, 'name', x.name) order by x.name)
-                              from public.profiles x where x.role = 'Senior Manager' and not x.pending and x.active), '[]'::jsonb));
+                             from public.profiles x where not public._teamless(x.role) and not x.pending and x.active and x.team is not null), '[]'::jsonb));
 end $$;
 
 -- เรียงลำดับทีม: ต้องส่ง id ของทุกทีม ไม่ซ้ำ
@@ -244,8 +242,8 @@ begin
   perform public._tm_lock();
   select * into m from public.profiles where username = public._jstr(b, 'userId');
   if not found then perform public._fail('PT404', 'ไม่พบผู้ใช้'); end if;
-  if m.role <> 'Member' or m.pending or not m.active or m.team is null then
-    perform public._fail('PT400', 'ย้ายได้เฉพาะสมาชิก (Member) ที่เปิดใช้งานและมีทีมอยู่แล้ว — Manager ให้ใช้ "เปลี่ยน Manager"');
+  if not public._is_sales(m.role) or m.pending or not m.active or m.team is null then
+    perform public._fail('PT400', 'ย้ายได้เฉพาะ AM / Sale Rep. ที่เปิดใช้งานและมีทีมอยู่แล้ว — ตำแหน่ง M ให้ใช้ "เปลี่ยน M"');
   end if;
   select * into t from public.teams x where x.id = public._jstr(b, 'toTeamId') or x.name = public._jstr(b, 'toTeam') order by x.ord, x.name limit 1;
   if not found or not t.active then perform public._fail('PT400', 'ทีมปลายทางไม่ถูกต้อง/ถูกปิดใช้งาน'); end if;
@@ -274,7 +272,7 @@ begin
     end if;
     if v_mode = 'stay' then
       select * into dt from public.profiles x where x.username = public._jstr(b, 'dealTo') and x.active and not x.pending
-        and x.role in ('Member', 'Manager') and x.team = m.team and x.id <> m.id;
+        and public._team_role(x.role) and x.team = m.team and x.id <> m.id;
       if not found then perform public._fail('PT400', 'ต้องเลือกผู้รับโอนดีลที่อยู่ในทีมเดิมและยังใช้งานอยู่'); end if;
     end if;
   end if;
@@ -311,7 +309,7 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
--- เปลี่ยน Manager ของทีม: มีผลได้ไม่เกินเดือนปัจจุบัน, Manager คนเดิมกลับเป็นสมาชิกของทีม
+-- เปลี่ยน M (หัวหน้าทีม): มีผลได้ไม่เกินเดือนปัจจุบัน, M คนเดิมกลับเป็น AM ของทีม
 create or replace function public.api_admin_team_manager(p_id text, b jsonb) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
 declare u public.profiles; t public.teams; nm public.profiles; om public.profiles; has_old boolean; v_eff text; v_reason text; oh public.member_history;
 begin
@@ -326,42 +324,42 @@ begin
   if not found or public._teamless(nm.role) then perform public._fail('PT400', 'ผู้ใช้ที่เลือกไม่ถูกต้อง'); end if;
   v_eff := public._jstr(b, 'eff');
   if not public._valid_ym(v_eff) then perform public._fail('PT400', 'เดือนที่มีผลต้องอยู่ในรูปแบบ yyyy-MM'); end if;
-  if v_eff > (public._cur_ym() collate "C") then perform public._fail('PT400', 'เปลี่ยน Manager มีผลได้ไม่เกินเดือนปัจจุบัน (ยังไม่รองรับตั้งล่วงหน้า)'); end if;
+  if v_eff > (public._cur_ym() collate "C") then perform public._fail('PT400', 'เปลี่ยน M มีผลได้ไม่เกินเดือนปัจจุบัน (ยังไม่รองรับตั้งล่วงหน้า)'); end if;
   v_reason := public._trim(public._jstr(b, 'reason'));
   if not public._reason_ok(v_reason) then perform public._fail('PT400', 'ต้องระบุเหตุผล (2–200 ตัวอักษร)'); end if;
   if exists (select 1 from public.team_moves where user_id = nm.id and status = 'pending') then
     perform public._fail('PT409', nm.name || ' มีการย้ายทีมล่วงหน้าที่ยังไม่มีผลอยู่ — ยกเลิกก่อน');
   end if;
   if nm.team is not null and nm.team <> t.name then
-    perform public._fail('PT409', nm.name || ' อยู่ทีม ' || nm.team || ' — ย้ายเข้าทีมนี้ก่อน (ระบบรองรับ Manager ทีมเดียว)');
+    perform public._fail('PT409', nm.name || ' อยู่ทีม ' || nm.team || ' — ย้ายเข้าทีมนี้ก่อน (ระบบรองรับ M ทีมเดียว)');
   end if;
-  select * into om from public.profiles x where x.role = 'Manager' and x.team = t.name and not x.pending and x.id <> nm.id order by x.created_at, x.username limit 1;
+  select * into om from public.profiles x where x.role = 'M' and x.team = t.name and not x.pending and x.id <> nm.id order by x.created_at, x.username limit 1;
   has_old := found;
-  if nm.role = 'Manager' and not has_old then perform public._fail('PT400', nm.name || ' เป็น Manager ของทีมนี้อยู่แล้ว'); end if;
+  if nm.role = 'M' and not has_old then perform public._fail('PT400', nm.name || ' เป็น M ของทีมนี้อยู่แล้ว'); end if;
   select * into oh from public.member_history where kind = 'member' and user_id = nm.id and to_ym is null order by id limit 1;
   if found and v_eff <= (oh.from_ym collate "C") and oh.from_ym <> '2000-01' then
     perform public._fail('PT400', 'เดือนที่มีผลต้องหลังเดือนที่ ' || nm.name || ' เข้าทีม (' || oh.from_ym || ')');
   end if;
   select * into oh from public.member_history where kind = 'manager' and team = t.name and to_ym is null order by id limit 1;
   if found and v_eff <= (oh.from_ym collate "C") and oh.from_ym <> '2000-01' then
-    perform public._fail('PT400', 'เดือนที่มีผลต้องหลังเดือนที่ Manager คนเดิมเริ่ม (' || oh.from_ym || ')');
+    perform public._fail('PT400', 'เดือนที่มีผลต้องหลังเดือนที่ M คนเดิมเริ่ม (' || oh.from_ym || ')');
   end if;
   -- ปรับประวัติก่อน (ด้วยเดือนที่มีผล) แล้วจึงแก้ profiles: trigger ประวัติจะไม่ทำอะไรเพิ่มเพราะประวัติตรงแล้ว
   if has_old then
-    perform public._reconcile(om.id, 'Member', om.team, om.pending, v_eff);
-    update public.profiles set role = 'Member' where id = om.id;
+    perform public._reconcile(om.id, 'AM', om.team, om.pending, v_eff);
+    update public.profiles set role = 'AM' where id = om.id;
   end if;
-  perform public._reconcile(nm.id, 'Manager', t.name, false, v_eff);
-  update public.profiles set role = 'Manager', team = t.name,
+  perform public._reconcile(nm.id, 'M', t.name, false, v_eff);
+  update public.profiles set role = 'M', team = t.name,
     modules = case when 'budget' = any(modules) then modules else array_append(modules, 'budget') end
     where id = nm.id;
   perform public._log(u.username, 'TEAM_MANAGER', t.name, 'OK',
-    'Manager ' || case when has_old then om.name else '(ไม่มี)' end || ' -> ' || nm.name || ' มีผล ' || v_eff
-    || case when has_old then ' (' || om.name || ' เป็นสมาชิกทีม)' else '' end || '; เหตุผล: ' || v_reason);
+    'M ' || case when has_old then om.name else '(ไม่มี)' end || ' -> ' || nm.name || ' มีผล ' || v_eff
+    || case when has_old then ' (' || om.name || ' เป็น AM ของทีม)' else '' end || '; เหตุผล: ' || v_reason);
   return jsonb_build_object('ok', true, 'manager', nm.name, 'previous', case when has_old then om.name end);
 end $$;
 
--- โอนดีลที่ยังเปิดอยู่ทั้งหมดของผู้ใช้ให้ Member/Manager อีกคน (ดีลย้ายไปทีมของผู้รับ)
+-- โอนดีลที่ยังเปิดอยู่ทั้งหมดของผู้ใช้ให้ M / AM / Sale Rep. อีกคน (ดีลย้ายไปทีมของผู้รับ)
 create or replace function public.api_admin_transfer_deals(p_id text, b jsonb) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
 declare u public.profiles; fr public.profiles; tu public.profiles; v_reason text; d record; n int := 0;
 begin
@@ -372,8 +370,8 @@ begin
   select * into fr from public.profiles where username = p_id;
   if not found then perform public._fail('PT404', 'ไม่พบผู้ใช้'); end if;
   select * into tu from public.profiles x where x.username = public._jstr(b, 'toUserId') and x.active and not x.pending
-    and x.role in ('Member', 'Manager') and x.team is not null;
-  if not found or tu.id = fr.id then perform public._fail('PT400', 'ผู้รับโอนไม่ถูกต้อง (ต้องเป็น Member/Manager ที่ใช้งานอยู่)'); end if;
+    and public._team_role(x.role) and x.team is not null;
+  if not found or tu.id = fr.id then perform public._fail('PT400', 'ผู้รับโอนไม่ถูกต้อง (ต้องเป็น M / AM / Sale Rep. ที่ใช้งานอยู่)'); end if;
   v_reason := public._trim(public._jstr(b, 'reason'));
   if not public._reason_ok(v_reason) then perform public._fail('PT400', 'ต้องระบุเหตุผล (2–200 ตัวอักษร)'); end if;
   for d in select id from public.prospects where owner_id = fr.id and public._tracked(probability) order by id loop
@@ -386,26 +384,5 @@ begin
   return jsonb_build_object('transferred', n);
 end $$;
 
--- ---------- ระยะที่ 7: ตั้ง Senior Manager ผู้ดูแลทีม ----------
--- b = {"userId": "<username ของ Senior Manager>"} หรือ {"userId": ""} = ไม่มีผู้ดูแล
--- มีผลทันที: Senior Manager เห็นและตั้ง Budget ของทีมนี้ได้ / รายงานรวมยอดตามผู้ดูแลปัจจุบันของแต่ละทีม
-create or replace function public.api_admin_team_sm(p_id text, b jsonb) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
-declare u public.profiles; t public.teams; s public.profiles; v_uid text; old_name text;
-begin
-  u := public._me();
-  if not public._module_ok(u, 'admin') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
-  perform public._tm_lock();
-  select * into t from public.teams where id = p_id for update;
-  if not found then perform public._fail('PT404', 'ไม่พบทีม'); end if;
-  v_uid := coalesce(public._trim(public._jstr(coalesce(b, '{}'::jsonb), 'userId')), '');
-  if v_uid <> '' then
-    select * into s from public.profiles where username = v_uid and role = 'Senior Manager' and not pending and active;
-    if not found then perform public._fail('PT400', 'ผู้ใช้ที่เลือกไม่ใช่ Senior Manager ที่เปิดใช้งาน'); end if;
-  end if;
-  select name into old_name from public.profiles where id = t.sm_id;
-  if t.sm_id is not distinct from s.id then return jsonb_build_object('ok', true, 'changed', false); end if;
-  update public.teams set sm_id = s.id where id = t.id;
-  perform public._log_change(u.username, 'TEAM_SM', t.name, 'OK', 'Senior Manager ' || coalesce(old_name, '(ไม่มี)') || ' -> ' || coalesce(s.name, '(ไม่มี)'),
-                             jsonb_build_object('sm', old_name), jsonb_build_object('sm', s.name));
-  return jsonb_build_object('ok', true, 'changed', true);
-end $$;
+-- ระยะที่ 8: ผู้ดูแลหลายทีม (VP / AVP) กำหนดที่หน้าผู้ใช้ (viewTeams ใน api_admin_update_user) แทนการตั้ง Senior Manager ต่อทีม
+drop function if exists public.api_admin_team_sm(text, jsonb);

@@ -12,11 +12,15 @@ async function api(path,method='GET',body){
   let d=null; try{d=await r.json()}catch{} return {status:r.status,data:d};
 }
 let me=null, current=null;
-const roleTh={Admin:'Admin — ดูแลระบบ เห็นทุกทีม','Senior Manager':'Senior Manager — ทีมในความรับผิดชอบ',CEO:'CEO — เห็นทุกทีม',Manager:'Manager — เห็นทั้งทีม',Member:'Sales (สมาชิก) — เห็นเฉพาะของตัวเอง'};
-// ระยะที่ 7: บทบาทที่ดูได้หลายทีม (เลือกทีมได้) / ไม่สังกัดทีม
-const WIDE=['CEO','Admin','Senior Manager'];
+// ตำแหน่ง (ระยะที่ 8): Admin / VP / AVP / M / AM / Sale Rep.
+const roleTh={Admin:'Admin — ดูแลระบบ เห็นทุกทีม',VP:'VP — เฉพาะทีมที่ได้รับสิทธิ์',AVP:'AVP — เฉพาะทีมที่ได้รับสิทธิ์',M:'M — เห็นทั้งทีมของตัวเอง',AM:'AM — เห็นเฉพาะงานของตัวเอง','Sale Rep.':'Sale Rep. — เห็นเฉพาะงานของตัวเอง'};
+// ตำแหน่งที่ดูได้หลายทีม (เลือกทีมได้) / ไม่สังกัดทีม
+const WIDE=['Admin','VP','AVP'];
 const wide=()=>WIDE.includes(me.role);
 const teamless=r=>WIDE.includes(r);
+const isExec=r=>r==='VP'||r==='AVP';                 // ต้องให้ Admin ติ๊กทีมที่ดูได้
+const isSales=r=>r==='AM'||r==='Sale Rep.';          // เห็นเฉพาะงานของตัวเอง
+const NO_TEAM='<div class="box empty"><b>ยังไม่ได้รับสิทธิ์ดูทีมใด</b>ให้ Admin ติ๊กทีมที่ดูได้ที่ จัดการสิทธิ์ > ผู้ใช้ แล้วรีเฟรชหน้านี้</div>';
 const has = m => me.modules.includes(m);
 
 // ---------- เมนูหลัก: เฉพาะ Budget และ Prospect ----------
@@ -129,24 +133,25 @@ const refreshView=()=>({today:renderToday,dash:renderDash,list:loadP})[pTab]();
 async function renderProspect(){
   const r=await api('/api/prospects/meta'); if(r.status!==200){$('#page').innerHTML=`<div class="box err">${esc(r.data?.error||'เปิดไม่ได้')}</div>`;return}
   PM=r.data; page=1;
+  if(isExec(me.role)&&!PM.teams.length){$('#scopeBadge').textContent='ขอบเขตข้อมูล: ยังไม่มีทีม'; $('#page').innerHTML=NO_TEAM; return}
   const PT=uiItems('prospect',[['today','งานวันนี้'],['dash','ภาพรวม'],['list','รายการทั้งหมด']]).map(i=>[i.key,i.label]);
-  if(!pTab) pTab = uiCustom('prospect') ? PT[0][0] : me.role==='Member' ? 'today' : 'dash';
+  if(!pTab) pTab = uiCustom('prospect') ? PT[0][0] : isSales(me.role) ? 'today' : 'dash';
   $('#page').innerHTML=`<div class="ptabs" id="ptabs">${PT.map(([k,l])=>`<button type="button" data-pt="${k}" class="${pTab===k?'on':''}">${esc(l)}</button>`).join('')}</div><div id="pview"></div>`;
   $('#ptabs').onclick=e=>{const b=e.target.closest('[data-pt]'); if(b && b.dataset.pt!==pTab){pTab=b.dataset.pt; renderProspect()}};
   ({today:renderToday,dash:renderDash,list:renderProspectList})[pTab]();
 }
 const dueBadge=(p)=>{ if(!p.nextDate) return p.probability>0?'<span class="due none">ยังไม่ตั้งวัน</span>':''; const diff=Math.round((new Date(p.nextDate)-new Date(TODAY))/864e5);
   return (diff<0?`<span class="due over">เลยกำหนด ${-diff} วัน</span>`:diff===0?'<span class="due today">วันนี้</span>':`<span class="due soon${diff<=7?' wk':''}">อีก ${diff} วัน</span>`)+` <span class="hint">${esc(p.nextDate)}</span>`};
-const scopeText=()=>me.role==='CEO'||me.role==='Admin'?'ทุกทีม':me.role==='Senior Manager'?`ทีมในความรับผิดชอบ${PM&&PM.teams?' ('+PM.teams.join(', ')+')':''}`:me.role==='Manager'?`ทีม ${me.team}`:`เฉพาะของ ${me.name}`;
+const scopeText=()=>me.role==='Admin'||me.seesAll?'ทุกทีม':isExec(me.role)?`ทีมที่ได้รับสิทธิ์${PM&&PM.teams?' ('+PM.teams.join(', ')+')':''}`:me.role==='M'?`ทีม ${me.team}`:`เฉพาะของ ${me.name}`;
 // ---------- งานวันนี้ ----------
 async function renderToday(){
   const r=await api('/api/prospects/today'); const v=$('#pview'); if(!v) return;
   if(r.status!==200){v.innerHTML=`<div class="box err">${esc(r.data?.error||'โหลดไม่สำเร็จ')}</div>`;return}
   const d=r.data; TODAY=d.today; $('#scopeBadge').textContent='ขอบเขตข้อมูล: '+scopeText();
   const all=[...d.groups.overdue,...d.groups.today,...d.groups.week]; window._items=Object.fromEntries(all.map(p=>[p.id,p]));
-  const who=me.role==='Member'?'ของฉัน':me.role==='Manager'?'ของทีม '+me.team:me.role==='Senior Manager'?'ของทีมในความรับผิดชอบ':'ของทุกทีม';
+  const who=isSales(me.role)?'ของฉัน':me.role==='M'?'ของทีม '+me.team:isExec(me.role)&&!me.seesAll?'ของทีมที่ได้รับสิทธิ์':'ของทุกทีม';
   const card=(p,cls)=>`<div class="tk ${cls}"><div class="tk-h"><b>${esc(p.company)}</b><span class="tag ${stageCls(p.probability)}">${esc(p.probability<0?'Non-active':Math.round(p.probability*100)+'%')}</span></div>
-    <div class="tk-m">${me.role!=='Member'?esc(p.sales)+' · ':''}${esc(p.products)} · ${esc(p.status)} · EST ${thb(p.estPremium)}${p.effDate?' · Eff. '+esc(p.effDate):''}</div>
+    <div class="tk-m">${!isSales(me.role)?esc(p.sales)+' · ':''}${esc(p.products)} · ${esc(p.status)} · EST ${thb(p.estPremium)}${p.effDate?' · Eff. '+esc(p.effDate):''}</div>
     ${(p.contactTh||p.contactEn||p.tel||p.mobile)?`<div class="tk-m">${esc([p.contactTh,p.contactEn].filter(Boolean).join(' / '))}${p.tel?' · Tel '+esc(p.tel):''}${p.mobile?' · '+esc(p.mobile):''}</div>`:''}
     <div class="tk-n">${dueBadge(p)}${p.nextAction?` <span>${esc(p.nextAction)}</span>`:''}</div>
     ${p.remark?`<div class="tk-m">“${esc(p.remark)}”</div>`:''}
@@ -194,7 +199,7 @@ async function renderDash(){
 }
 function renderProspectList(){
   const teamSel = PM.teams.length>1 ? `<div><label>Team</label><select data-f="team">${opt(PM.teams,F.team)}</select></div>` : `<div><label>Team</label><select disabled><option>${esc(PM.teams[0])}</option></select></div>`;
-  const salesSel = me.role==='Member' ? `<div><label>Sales</label><select disabled><option>${esc(me.name)}</option></select></div>` : `<div><label>Sales</label><select data-f="sales">${opt(PM.sales.filter(s=>F.team==='All'||s.team===F.team).map(s=>s.name),F.sales)}</select></div>`;
+  const salesSel = isSales(me.role) ? `<div><label>Sales</label><select disabled><option>${esc(me.name)}</option></select></div>` : `<div><label>Sales</label><select data-f="sales">${opt(PM.sales.filter(s=>F.team==='All'||s.team===F.team).map(s=>s.name),F.sales)}</select></div>`;
   $('#pview').innerHTML=`<p class="scope" id="scope"></p><div class="cards" id="kpi"></div><div class="duebar" id="dueBar"></div><div class="mobbar mobonly"><button type="button" class="sec" id="ftoggle">ตัวกรอง ▾</button><button type="button" class="act" id="addM">+ เพิ่ม Prospect</button></div>
    <div class="box" id="fbox"><div class="filters" id="filters">${teamSel}
      <div><label>Month</label><select data-f="month">${opt(PM.months.map(m=>({value:m,label:m==='TBA'?'TBA':new Date(2027,+m-1,1).toLocaleString('en',{month:'short'})+' ('+m+')'})).concat([{value:'(blank)',label:'(ไม่ระบุ)'}]),F.month)}</select></div>
@@ -259,7 +264,7 @@ async function loadP(){
      <td>${p.canEdit?`<select data-prob="${esc(p.id)}" class="tag ${stageCls(p.probability)}">${PM.probabilities.map(v=>`<option value="${v.value}" ${v.value===p.probability?'selected':''}>${esc(stageOption(v))}</option>`).join('')}</select>`:`<span class="tag ${stageCls(p.probability)}">${esc(probLabel(p.probability))}</span>`}</td>
      <td class="co" title="${esc(p.remark)}">${esc(p.remark)}</td><td>${nextCell(p)}</td><td class="n fc">${num(p.fcPrem)}</td><td class="n fc">${num(p.fcComm)}</td><td>${esc(p.insurer||'')}</td>
      <td>${p.canEdit?`<button class="sec" data-edit="${esc(p.id)}">แก้ไข</button>`:''}${p.canDelete?` <button class="sec" data-del="${esc(p.id)}">ลบ</button>`:''}</td></tr>`).join(''):'<tr><td colspan="25" class="hint">ไม่พบรายการตามตัวกรอง</td></tr>');
-  $('#pcards').innerHTML=d.items.length?d.items.map(p=>`<div class="pc"><div class="pc-h"><b>${esc(p.company)}</b><span class="hint">${esc(p.team)}${me.role!=='Member'?' · '+esc(p.sales):''}</span></div>
+  $('#pcards').innerHTML=d.items.length?d.items.map(p=>`<div class="pc"><div class="pc-h"><b>${esc(p.company)}</b><span class="hint">${esc(p.team)}${!isSales(me.role)?' · '+esc(p.sales):''}</span></div>
     ${p.companyEn?`<div class="pc-m">${esc(p.companyEn)}</div>`:''}
     <div class="pc-m">${esc(p.products)} · ${esc(p.status)}${p.month?' · เดือน '+esc(p.month):''}${p.businessType?'<br>ธุรกิจ: '+esc(p.businessType):''}<br>EST ${thb(p.estPremium)} · FC ${thb(p.fcPrem)}</div>
     ${(p.contactTh||p.contactEn||p.tel||p.mobile||p.taxId||p.addressTh||p.addressEn)?`<div class="pc-m">${[p.contactTh,p.contactEn].filter(Boolean).length?'ผู้ติดต่อ: '+esc([p.contactTh,p.contactEn].filter(Boolean).join(' / '))+'<br>':''}${p.tel?'Tel: <a href="tel:'+esc(p.tel)+'">'+esc(p.tel)+'</a>':''}${p.tel&&p.mobile?' · ':''}${p.mobile?'Mobile: <a href="tel:'+esc(p.mobile)+'">'+esc(p.mobile)+'</a>':''}${(p.tel||p.mobile)&&p.taxId?'<br>':''}${p.taxId?'Tax ID: '+esc(p.taxId):''}${p.addressTh||p.addressEn?'<br>ที่อยู่: '+esc([p.addressTh,p.addressEn].filter(Boolean).join(' / ')):''}</div>`:''}
@@ -292,7 +297,7 @@ function dupPopup(list,block,entered){
       host.innerHTML=`<div class="modal" style="max-width:600px"><h2 style="color:#b42318">⛔ บันทึกไม่ได้ — บริษัทนี้มีทีมอื่นดูแลอยู่แล้ว</h2>
       <p>ตรวจพบว่าบริษัทนี้ (ตรวจจากชื่อไทย / ชื่ออังกฤษ / Tax ID) มีทีมอื่นดูแลอยู่แล้ว ระบบไม่อนุญาตให้บันทึกซ้ำ เพื่อไม่ให้ทำงานทับกัน (ชื่อไทย ชื่ออังกฤษ หรือ Tax ID อย่างใดอย่างหนึ่งตรงกันก็ถือว่าซ้ำ)</p>${enteredHtml}
       <div class="tbl"><table><tr><th>ทีม</th><th>ผู้ดูแล</th><th>บริษัท</th><th>สถานะ</th><th>ตรงกันที่</th></tr>${list.map(x=>`<tr${x.block?' style="background:#fdecec"':''}><td><b>${esc(x.team)}</b></td><td>${esc(x.sales)}</td><td>${esc(x.company)}${x.companyEn?`<div class="nxa">${esc(x.companyEn)}</div>`:''}</td><td>${esc(x.stage)}</td><td>${esc((x.matchBy||[]).join(' + '))}</td></tr>`).join('')}</table></div>
-      <p class="hint" style="margin-top:10px">สิ่งที่ทำได้: ติดต่อผู้ดูแลหรือ Manager ของทีมที่ดูแลอยู่ก่อน · ถ้าต้องเปลี่ยนผู้ดูแล ให้ CEO โอนดีลเดิมให้ทีมที่เหมาะสม · ถ้ากรอกชื่อหรือ Tax ID ผิด ให้กลับไปแก้</p>
+      <p class="hint" style="margin-top:10px">สิ่งที่ทำได้: ติดต่อผู้ดูแลหรือ M ของทีมที่ดูแลอยู่ก่อน · ถ้าต้องเปลี่ยนผู้ดูแล ให้ผู้ดูแลระบบ (Admin) โอนดีลเดิมให้ทีมที่เหมาะสม · ถ้ากรอกชื่อหรือ Tax ID ผิด ให้กลับไปแก้</p>
       <div class="row-end"><button class="act" id="dupNo">กลับไปแก้ไข</button></div></div>`;
       document.body.appendChild(host); $('#dupNo').onclick=()=>{host.remove(); res(false)}; $('#dupNo').focus(); return;
     }
@@ -306,14 +311,14 @@ function dupPopup(list,block,entered){
   });
 }
 function openForm(p,notice){
-  const isNew=!p; const d=p||{team:wide()?PM.teams[0]:me.team,month:'',company:'',products:PM.products[0],status:PM.statuses[0],sales:me.role==='Member'?me.name:'',effDate:'',members:0,estPremium:0,commPct:0.07,insurerQuot:[],probability:0.25,remark:'',insurer:'',nextAction:'',nextDate:addDays(7),reason:'',history:[]};
+  const isNew=!p; const d=p||{team:wide()?PM.teams[0]:me.team,month:'',company:'',products:PM.products[0],status:PM.statuses[0],sales:isSales(me.role)?me.name:'',effDate:'',members:0,estPremium:0,commPct:0.07,insurerQuot:[],probability:0.25,remark:'',insurer:'',nextAction:'',nextDate:addDays(7),reason:'',history:[]};
   const salesOpts=t=>PM.sales.filter(s=>s.team===t).map(s=>s.name);
   if(!d.sales) d.sales=salesOpts(d.team)[0]||'';
   const hist=(d.history||[]);
   $('#modalHost').innerHTML=`<div class="modalbg"><div class="modal"><h2>${isNew?'เพิ่ม Prospect':'แก้ไข Prospect '+esc(d.id)}</h2>${notice?`<div class="err">${esc(notice)}</div>`:''}
    <form class="grid" id="fm" autocomplete="off"><div class="sect">ข้อมูลลูกค้า</div>
     <div class="f"><label>Team</label>${wide()?`<select name="team">${PM.teams.map(t=>`<option ${t===d.team?'selected':''}>${esc(t)}</option>`).join('')}</select>`:`<input class="ro" value="${esc(d.team)}" disabled>`}</div>
-    <div class="f"><label>Sales</label>${me.role==='Member'?`<input class="ro" value="${esc(d.sales)}" disabled>`:`<select name="sales" id="salesSel">${salesOpts(d.team).map(s=>`<option ${s===d.sales?'selected':''}>${esc(s)}</option>`).join('')}</select>`}</div>
+    <div class="f"><label>Sales</label>${isSales(me.role)?`<input class="ro" value="${esc(d.sales)}" disabled>`:`<select name="sales" id="salesSel">${salesOpts(d.team).map(s=>`<option ${s===d.sales?'selected':''}>${esc(s)}</option>`).join('')}</select>`}</div>
     <div class="f"><label>Month</label><select name="month"><option value="">(ไม่ระบุ)</option>${PM.months.map(m=>`<option ${m===d.month?'selected':''}>${m}</option>`).join('')}</select></div>
     <div class="f two"><label>Company (TH) *</label><input name="company" required maxlength="200" value="${esc(d.company)}" placeholder="ชื่อบริษัทภาษาไทย"></div>
     <div class="f"><label>Eff. Date</label><input type="date" name="effDate" value="${esc(d.effDate)}"></div>
@@ -342,7 +347,8 @@ function openForm(p,notice){
     <div class="f two" id="nextBox"><label>งานที่ต้องทำต่อ (Next action)</label><input name="nextAction" maxlength="200" placeholder="เช่น โทรติดตามใบเสนอราคา" value="${esc(d.nextAction)}"></div>
     <div class="f" id="nextDateBox"><label id="nextDateLabel">วันติดตามครั้งถัดไป</label><input type="date" name="nextDate" value="${esc(d.nextDate)}"></div>
     <div class="f hide" id="insBox"><label>Insurer ที่ปิดการขาย *</label><select name="insurer"><option value="">—</option>${PM.insurers.map(i=>`<option ${i===d.insurer?'selected':''}>${esc(i)}</option>`).join('')}</select></div>
-    <div class="f full"><label>Remark / Action</label><textarea name="remark" rows="2" maxlength="1000">${esc(d.remark)}</textarea></div>
+    <div class="f full"><label>Remark / Action</label><textarea name="remark" rows="2" maxlength="1000">${esc(d.remark)}</textarea>${isNew?'':'<span class="hint">ทุกครั้งที่แก้ข้อความแล้วกดบันทึก ระบบเก็บข้อความเดิมไว้ ดูย้อนหลังตามวันที่ได้จากปฏิทินด้านล่าง</span>'}</div>
+    ${isNew?'':'<div class="full rcal" id="rcal"><b>Remark ย้อนหลัง</b> <span class="hint">กำลังโหลด…</span></div>'}
     <details class="more"><summary>ข้อมูลเพิ่มเติม (ไม่บังคับ)</summary><div class="grid">
       <div class="f"><label>Member (จำนวนพนักงาน)</label><input type="number" min="0" name="members" value="${d.members}"></div>
       <div class="f full"><label>Insurer - Quotations (เลือกได้หลายบริษัท)</label><div class="chips">${PM.insurers.map(i=>`<label><input type="checkbox" name="iq" value="${esc(i)}" ${(d.insurerQuot||[]).includes(i)?'checked':''}>${esc(i)}</label>`).join('')}</div></div>
@@ -366,6 +372,7 @@ function openForm(p,notice){
   if(fm.team) fm.team.onchange=()=>{$('#salesSel').innerHTML=salesOpts(fm.team.value).map(s=>`<option>${esc(s)}</option>`).join('')};
   fm.effDate.onchange=()=>{if(!fm.month.value && fm.effDate.value) fm.month.value=String(+fm.effDate.value.slice(5,7))};
   $('#cancel').onclick=()=>$('#modalHost').innerHTML='';
+  if(!isNew) remarkCal(d.id);
   $('#save').onclick=async()=>{
     const pr=+fm.probability.value;
     if(!fm.reportValidity()) return;
@@ -389,6 +396,30 @@ function openForm(p,notice){
     if(r.status===200){$('#modalHost').innerHTML='';refreshView()} else $('#fe').textContent=r.data?.error||('บันทึกไม่สำเร็จ ('+r.status+')');
   };
 }
+// ---------- ปฏิทิน Remark ย้อนหลัง: เลือกวันที่ -> ข้อความของวันนั้น / ไม่เลือก -> ข้อความล่าสุด ----------
+async function remarkCal(id){
+  const r=await api('/api/prospects/'+encodeURIComponent(id)+'/remarks'); const host=$('#rcal'); if(!host) return;
+  if(r.status!==200){host.innerHTML=`<b>Remark ย้อนหลัง</b> <span class="err">${esc(r.data?.error||'โหลดไม่สำเร็จ')}</span>`;return}
+  const {remarks,activity,today}=r.data; const rd=new Set(remarks.map(x=>x.date)), ad=new Set(activity.map(x=>x.date));
+  const dTh=s=>`${+s.slice(8,10)} ${MTH[+s.slice(5,7)-1]} ${s.slice(0,4)}`;
+  let sel='', ym=((remarks[0]||activity[0]||{}).date||today).slice(0,7);
+  const line=x=>`<div class="rc-i"><span class="hint">${esc(x.time)} · ${esc(x.user)}</span><div>${x.text?esc(x.text):'<span class="hint">(ลบข้อความ Remark ออก)</span>'}</div></div>`;
+  const shift=n=>{const [y,m]=ym.split('-').map(Number), k=y*12+m-1+n; ym=Math.floor(k/12)+'-'+String(k%12+1).padStart(2,'0')};
+  const draw=()=>{
+    const [y,m]=ym.split('-').map(Number), first=new Date(Date.UTC(y,m-1,1)).getUTCDay(), n=new Date(Date.UTC(y,m,0)).getUTCDate();
+    let cells='<i></i>'.repeat(first);
+    for(let i=1;i<=n;i++){const s=ym+'-'+String(i).padStart(2,'0'), has=rd.has(s)?'has':ad.has(s)?'chg':'';
+      cells+=`<button type="button" data-rd="${s}" class="${has}${s===sel?' on':''}${s===today?' now':''}" aria-pressed="${s===sel}" aria-label="${dTh(s)}${has==='has'?' มี Remark':has==='chg'?' มีการเปลี่ยนแปลง':''}">${i}</button>`}
+    let body;
+    if(sel){ const a=remarks.filter(x=>x.date===sel), c=activity.filter(x=>x.date===sel);
+      body=`<div class="rc-h"><b>วันที่ ${dTh(sel)}</b> <button type="button" class="sec" data-rclear="1">ดูล่าสุด</button></div>`+(a.length?a.map(line).join(''):'<p class="hint">ไม่มี Remark ที่บันทึกในวันนี้</p>')+(c.length?`<div class="rc-s">การเปลี่ยนแปลงอื่นในวันนี้</div>${c.map(line).join('')}`:'');
+    } else body=remarks.length?`<div class="rc-h"><b>Remark ล่าสุด</b> <span class="hint">${dTh(remarks[0].date)}</span></div>${line(remarks[0])}`:'<div class="rc-h"><b>Remark ล่าสุด</b></div><p class="hint">ยังไม่มี Remark ที่บันทึกไว้</p>';
+    host.innerHTML=`<b>Remark ย้อนหลัง</b><div class="rc-w"><div class="rc-c"><div class="rc-n"><button type="button" class="sec" data-rm="-1" aria-label="เดือนก่อนหน้า">‹</button><span>${MTH[m-1]} ${y}</span><button type="button" class="sec" data-rm="1" aria-label="เดือนถัดไป">›</button></div>
+      <div class="rc-g">${['อา','จ','อ','พ','พฤ','ศ','ส'].map(x=>`<em>${x}</em>`).join('')}${cells}</div><div class="hint rc-l"><span class="k has"></span>มี Remark <span class="k chg"></span>มีการเปลี่ยนแปลงอื่น</div></div><div class="rc-b" aria-live="polite">${body}</div></div>`;
+  };
+  host.onclick=e=>{const t=e.target.dataset; if(t.rd) sel=sel===t.rd?'':t.rd; else if(t.rclear) sel=''; else if(t.rm) shift(+t.rm); else return; draw()};
+  draw();
+}
 // ---------- Budget = เป้ายอดขาย (Target) เทียบยอดจริง (Actual) ----------
 const bn=v=>v==null?'-':Number(v).toLocaleString('en-US',{maximumFractionDigits:0});
 const bz=v=>(v==null||Number(v)===0)?'-':bn(v);           // แบบ Excel: 0 แสดงเป็น "-"
@@ -401,7 +432,7 @@ const PERIODS=[['month','รายเดือน'],['quarter','รายไต�
 const KIND={prem:'Premium',comm:'Commission'};
 let BM=null,BF=null,bTab=null,BDIRTY=false;
 window.addEventListener('beforeunload',e=>{if(BDIRTY){e.preventDefault();e.returnValue=''}});
-const isMgr=()=>BM.role!=='Member';
+const isMgr=()=>!isSales(BM.role);
 const bWide=()=>WIDE.includes(BM.role);
 const pn=s=>{s=String(s??'').trim(); if(s==='') return null; if(s==='-') return 0; const ng=/^\(.*\)$/.test(s); s=s.replace(/[(),฿\s]/g,''); if(s===''||!/^-?\d+(\.\d+)?$/.test(s)) return NaN; const v=Number(s); return ng?-v:v};
 const fv=(v,z)=>v==null?'':(z&&Number(v)===0?'':Number(v).toLocaleString('en-US',{maximumFractionDigits:2}));
@@ -415,9 +446,10 @@ function csvDownload(name,rows){
 async function renderBudget(){
   const r=await api('/api/bgt/meta'); if(r.status!==200){$('#page').innerHTML=`<div class="box err">${esc(r.data?.error||'เปิดไม่ได้')}</div>`;return}
   BM=r.data; BDIRTY=false;
+  if(isExec(BM.role)&&!BM.teams.length){$('#scopeBadge').textContent='ขอบเขตข้อมูล: ยังไม่มีทีม'; $('#page').innerHTML=NO_TEAM; return}
   if(!BF) BF={year:BM.year,month:BM.month,period:'ytd',kind:'prem',team:'All',product:'All',biz:'All'};
   { const vis=bVisible(); if(!vis.includes(bTab)) bTab=vis[0]; }
-  $('#scopeBadge').textContent='ขอบเขตข้อมูล: '+(BM.role==='CEO'||BM.role==='Admin'?'ทุกทีม':BM.role==='Senior Manager'?'ทีมในความรับผิดชอบ ('+BM.teams.map(t=>t.team).join(', ')+')':BM.role==='Manager'?'ทีม '+BM.team:'เฉพาะของฉัน')+(BM.role==='Admin'?' · ดูอย่างเดียว (Admin แก้ Budget ไม่ได้)':'');
+  $('#scopeBadge').textContent='ขอบเขตข้อมูล: '+(BM.role==='Admin'||me.seesAll?'ทุกทีม':isExec(BM.role)?'ทีมที่ได้รับสิทธิ์ ('+BM.teams.map(t=>t.team).join(', ')+')':BM.role==='M'?'ทีม '+BM.team:'เฉพาะของฉัน')+(BM.role==='Admin'?' · ดูอย่างเดียว (Admin แก้ Budget ไม่ได้)':'');
   $('#page').innerHTML=`<div id="tgt-app" class="tgt"><div class="ptabs" id="btabs"></div><div id="bmsg" class="tgt-msg" role="status"></div><div id="bbody"></div></div>`;
   $('#btabs').onclick=e=>{const b=e.target.closest('[data-bt]'); if(b) bGo(b.dataset.bt)};
   bGo(bTab,true);
@@ -478,7 +510,7 @@ async function bDash(){
   $('#bbody').innerHTML=filterBar()+'<div id="bres" class="tgt-panel">กำลังโหลด…</div>'; bindFilter(bDash);
   const d=await perf(); if(!d) return; const k=d[BF.kind],kn=KIND[BF.kind];
   const note=!d.hasData?`<div class="tgt-banner">ยังไม่มีการบันทึกยอดจริงในช่วงนี้ (No Data) — ตัวเลข Actual แสดงเป็น 0 แต่ไม่ได้หมายถึงยอดขาย 0 บาท</div>`:'';
-  const noTgt=k.budget<=0?`<div class="tgt-banner">${d.scope==='self'?'ยังไม่มีเป้ารายบุคคลของคุณ (Manager เป็นผู้ตั้ง)':'ไม่มีเป้าในช่วง/ตัวกรองนี้'} — Achievement แสดงเป็น "-"</div>`:'';
+  const noTgt=k.budget<=0?`<div class="tgt-banner">${d.scope==='self'?'ยังไม่มีเป้ารายบุคคลของคุณ (M ของทีมเป็นผู้ตั้ง)':'ไม่มีเป้าในช่วง/ตัวกรองนี้'} — Achievement แสดงเป็น "-"</div>`:'';
   const st=StatusLike(k.ach,k.budget>0,d.hasData);
   let h=`<div class="tgt-sub">${periodText(d)} · ${kn}${BF.biz!=='All'?' · '+BF.biz:''}${BF.product!=='All'?' · '+esc(BF.product):''}${(d.scope==='company'||d.scope==='group')&&BF.team!=='All'?` · ทีม ${esc(BF.team)} <button type="button" class="sec" id="allT">ดูทุกทีม</button>`:''}</div>${note}${noTgt}
    <div class="tgt-grid">${kpi('เป้า'+(d.period==='month'?'เดือนนี้':'ช่วงที่เลือก'),'฿'+bn(k.budget),`เป้าทั้งปี ฿${bn(k.annualBudget)}`,bn(k.budget))}
@@ -493,13 +525,13 @@ async function bDash(){
   if(d.teams.length){
     h+=`<div class="tgt-panel"><h2>ผลงานรายทีม ${d.scope==='company'||d.scope==='group'?'<small>(กดที่ทีมเพื่อดูรายคน)</small>':''}</h2><div class="tgt-scroll"><table><thead><tr><th>Team</th><th>Division</th><th>เป้า</th><th>ยอดจริง</th><th>Achievement</th><th>ยังขาด</th><th>สถานะ</th></tr></thead><tbody>`+
     d.teams.map(t=>{const b=BF.kind==='prem'?t.budgetPrem:t.budgetComm,a=BF.kind==='prem'?t.actualPrem:t.actualComm,ac=BF.kind==='prem'?t.achPrem:t.achComm; const s=StatusLike(ac,b>0,t.hasData);
-      return `<tr ${d.scope==='company'||d.scope==='group'?`class="tgt-click" data-drill="${esc(t.team)}"`:''}><td><b>${esc(t.team)}</b> <small>${esc(t.product)}</small>${t.manager?`<div class="hint">Manager: ${esc(t.manager)}${t.sm?' · SM: '+esc(t.sm):''}</div>`:t.sm?`<div class="hint">SM: ${esc(t.sm)}</div>`:''}</td><td>${esc(t.division)}</td><td>${bz(b)}</td><td>${t.hasData?bn(a):'-'}</td><td>${bp(ac)}</td><td>${b>0?bn(Math.max(b-a,0)):'-'}</td><td>${chip(s)}</td></tr>`}).join('')+`</tbody></table></div></div>`;
+      return `<tr ${d.scope==='company'||d.scope==='group'?`class="tgt-click" data-drill="${esc(t.team)}"`:''}><td><b>${esc(t.team)}</b> <small>${esc(t.product)}</small>${t.manager||(t.leaders||[]).length?`<div class="hint">${[t.manager?'M: '+esc(t.manager):'',(t.leaders||[]).length?'VP/AVP: '+t.leaders.map(esc).join(', '):''].filter(Boolean).join(' · ')}</div>`:''}</td><td>${esc(t.division)}</td><td>${bz(b)}</td><td>${t.hasData?bn(a):'-'}</td><td>${bp(ac)}</td><td>${b>0?bn(Math.max(b-a,0)):'-'}</td><td>${chip(s)}</td></tr>`}).join('')+`</tbody></table></div></div>`;
   }
-  // รวมยอดตามโครงสร้าง: Senior Manager -> ทีม (ทีมหนึ่งอยู่กลุ่มเดียว ผลรวมทุกกลุ่ม = ยอดรวมด้านบน)
-  if(d.sms&&d.sms.length&&BF.team==='All'){
-    h+=`<div class="tgt-panel"><h2>รวมยอดตาม Senior Manager <small>(ทีมหนึ่งนับในกลุ่มเดียว — ผลรวมทุกกลุ่มเท่ากับยอดรวมด้านบน)</small></h2><div class="tgt-scroll"><table><thead><tr><th>Senior Manager</th><th>ทีม</th><th>เป้า</th><th>ยอดจริง</th><th>Achievement</th><th>สถานะ</th></tr></thead><tbody>`+
-    d.sms.map(g=>{const b=BF.kind==='prem'?g.budgetPrem:g.budgetComm,a=BF.kind==='prem'?g.actualPrem:g.actualComm,ac=BF.kind==='prem'?g.achPrem:g.achComm;
-      return `<tr><td><b>${g.sm?esc(g.sm):'<span class="hint">ไม่มี Senior Manager</span>'}</b></td><td>${g.teams.map(esc).join(', ')}</td><td>${bz(b)}</td><td>${g.hasData?bn(a):'-'}</td><td>${bp(ac)}</td><td>${chip(StatusLike(ac,b>0,g.hasData))}</td></tr>`}).join('')+`</tbody></table></div></div>`;
+  // รวมยอดตามผู้ดูแล (VP / AVP): ทีมหนึ่งมีผู้ดูแลได้หลายคน จึงไม่บวกแถวเข้าด้วยกัน
+  if(d.leaders&&d.leaders.length&&BF.team==='All'){
+    h+=`<div class="tgt-panel"><h2>รวมยอดตาม VP / AVP <small>(ยอดรวมของทีมที่แต่ละคนดูแล — ทีมที่มีผู้ดูแลหลายคนแสดงในทุกคน ยอดรวมบริษัทดูจากด้านบนซึ่งนับทีมละครั้ง)</small></h2><div class="tgt-scroll"><table><thead><tr><th>ผู้ดูแล</th><th class="lt">ทีม</th><th>เป้า</th><th>ยอดจริง</th><th>Achievement</th><th>สถานะ</th></tr></thead><tbody>`+
+    d.leaders.map(g=>{const b=BF.kind==='prem'?g.budgetPrem:g.budgetComm,a=BF.kind==='prem'?g.actualPrem:g.actualComm,ac=BF.kind==='prem'?g.achPrem:g.achComm;
+      return `<tr><td>${g.name?`<b>${esc(g.name)}</b> <small>${esc(g.role)}</small>`:'<span class="hint">ยังไม่มีผู้ดูแล</span>'}</td><td class="lt">${g.teams.map(esc).join(', ')}</td><td>${bz(b)}</td><td>${g.hasData?bn(a):'-'}</td><td>${bp(ac)}</td><td>${chip(StatusLike(ac,b>0,g.hasData))}</td></tr>`}).join('')+`</tbody></table></div></div>`;
   }
   if(d.scope!=='self'&&(d.scope==='team'||BF.team!=='All')){
     const rows=memberTable(d.members.map(x=>({...x})),BF.kind); const top=rows.filter(r=>r._rank).sort((a,b)=>a._rank-b._rank).slice(0,5);
@@ -511,7 +543,7 @@ async function bDash(){
 }
 function StatusLike(ach,hasT,hasD){return !hasT?'No Target':!hasD?'No Data':ach<50?'Critical':ach<80?'Below Target':ach<100?'Near Target':ach<120?'Achieved':'Outstanding'}
 function splitHTML(d){
-  if(!d.split.length) return '<p class="tgt-note">แสดงเฉพาะ Manager/CEO</p>';
+  if(!d.split.length) return '<p class="tgt-note">แสดงเฉพาะตำแหน่ง M ขึ้นไป</p>';
   return d.split.map(s=>{const b=BF.kind==='prem'?s.budgetPrem:s.budgetComm,a=BF.kind==='prem'?s.actualPrem:s.actualComm,pc=b>0?Math.min(100,a/b*100):0;
     return `<div class="tgt-bar"><div class="tgt-bar-h"><b>${s.biz==='NB'?'NB — New Business':'RW — Renewal'}</b><span>${bn(a)} / ${bn(b)} <small>(${bp(b>0?a/b*100:null)})</small></span></div><div class="tgt-bar-t"><i style="width:${pc}%"></i></div></div>`}).join('')+
     `<p class="tgt-note">แยกคำนวณทีละประเภท ไม่นำ Achievement มาเฉลี่ยกัน — ใช้ ยอดจริงรวม ÷ เป้ารวม ในขอบเขตเดียวกัน</p>`;
@@ -528,7 +560,7 @@ async function bPerf(){
   $('#bbody').innerHTML=filterBar()+'<div id="bres" class="tgt-panel">กำลังโหลด…</div>'; bindFilter(bPerf);
   const d=await perf(); if(!d) return; const kind=BF.kind,kn=KIND[kind];
   const rows=memberTable(d.members.map(x=>({...x})),kind);
-  const cols=[['_rank','Rank'],['name','Sales Member'],['team','Team'],['_t','เป้ารายบุคคล'],['_a','ยอดจริง '+kn],['_ach','Achievement %'],['_tc','% ต่อเป้าทีม'],['_sc','% ของยอดทีม'],['_rem','ยังขาด'],['status','สถานะ'],['lastUpdated','อัปเดตล่าสุด']];
+  const cols=[['_rank','Rank'],['name','Sales'],['team','Team'],['_t','เป้ารายบุคคล'],['_a','ยอดจริง '+kn],['_ach','Achievement %'],['_tc','% ต่อเป้าทีม'],['_sc','% ของยอดทีม'],['_rem','ยังขาด'],['status','สถานะ'],['lastUpdated','อัปเดตล่าสุด']];
   const draw=()=>{
     const q=PS.q.trim().toLowerCase(); let rs=rows.filter(r=>!q||r.name.toLowerCase().includes(q)||r.team.toLowerCase().includes(q));
     rs=rs.sort((a,b)=>{const x=a[PS.col],y=b[PS.col]; if(x==null&&y==null) return 0; if(x==null) return 1; if(y==null) return -1; return (typeof x==='string'?x.localeCompare(y):x-y)*PS.dir});
@@ -543,7 +575,7 @@ async function bPerf(){
   $('#bres').outerHTML=`<div id="bres">${h}</div>`; draw();
   $('#pth').onclick=e=>{const t=e.target.closest('[data-s]'); if(!t) return; if(PS.col===t.dataset.s) PS.dir*=-1; else {PS.col=t.dataset.s;PS.dir=1} draw()};
   $('#pq').oninput=e=>{PS.q=e.target.value; draw()};
-  if($('#pExp')) $('#pExp').onclick=()=>csvDownload(`performance-${d.year}-${d.label}-${kind}.csv`,[['Rank','Sales Member','Team','Individual Target','Actual '+kn,'Achievement %','Team Target Contribution %','Sales Contribution %','Remaining','Status','Last Updated'],...rows.map(r=>[r._rank??'',r.name,r.team,r.hasTarget?r._t:'',r.hasData?r._a:'',r.hasTarget?r._ach??'':'',r.hasData?r._tc??'':'',r.hasData?r._sc??'':'',r._rem??'',r.status,r.lastUpdated||''])]);
+  if($('#pExp')) $('#pExp').onclick=()=>csvDownload(`performance-${d.year}-${d.label}-${kind}.csv`,[['Rank','Sales','Team','Individual Target','Actual '+kn,'Achievement %','Team Target Contribution %','Sales Contribution %','Remaining','Status','Last Updated'],...rows.map(r=>[r._rank??'',r.name,r.team,r.hasTarget?r._t:'',r.hasData?r._a:'',r.hasTarget?r._ach??'':'',r.hasData?r._tc??'':'',r.hasData?r._sc??'':'',r._rem??'',r.status,r.lastUpdated||''])]);
 }
 // ===== อันดับ (Leaderboard) =====
 let RK={scope:'ind',crit:'a_prem'};
@@ -561,7 +593,7 @@ async function bRank(){
   let h=`<div class="tgt-sub">${periodText(d)}</div><div class="tgt-panel tgt-filters"><div><label for="rkS">ประเภทอันดับ</label><select id="rkS"><option value="ind" ${RK.scope==='ind'?'selected':''}>รายบุคคล</option>${d.teams.length>1?`<option value="team" ${RK.scope==='team'?'selected':''}>รายทีม</option>`:''}</select></div>
    <div><label for="rkC">เกณฑ์</label><select id="rkC">${Object.entries(crits).filter(([k])=>!(RK.scope==='team'&&k==='contrib')).map(([k,v])=>`<option value="${k}" ${RK.crit===k?'selected':''}>${v[0]}</option>`).join('')}</select></div></div>`;
   h+=top.length?`<div class="tgt-podium">${top.map(r=>`<div class="tgt-medal ${medal[r._rank]}"><span class="rk">#${r._rank}</span><b>${esc(r.name)}</b><small>${esc(r.sub||'')}</small><strong>${fmt(key(r))}</strong></div>`).join('')}</div>`:'<div class="tgt-banner">ยังไม่มีข้อมูลสำหรับจัดอันดับในช่วงนี้</div>';
-  h+=`<div class="tgt-panel"><h2>อันดับทั้งหมด — ${cl}</h2><div class="tgt-scroll"><table><thead><tr><th>#</th><th>${RK.scope==='team'?'Team':'Sales Member'}</th><th>${RK.scope==='team'?'Division · Product':'Team'}</th><th>ยอด Premium</th><th>ยอด Commission</th><th>Achievement (Prem)</th></tr></thead><tbody>${ranked.map(r=>`<tr><td>${r._rank}</td><td>${esc(r.name)}</td><td>${esc(r.sub||'')}</td><td>${bn(r.actualPrem)}</td><td>${bn(r.actualComm)}</td><td>${bp(r.achPrem)}</td></tr>`).join('')||'<tr><td colspan="6">ไม่มีข้อมูล</td></tr>'}</tbody></table></div>
+  h+=`<div class="tgt-panel"><h2>อันดับทั้งหมด — ${cl}</h2><div class="tgt-scroll"><table><thead><tr><th>#</th><th>${RK.scope==='team'?'Team':'Sales'}</th><th>${RK.scope==='team'?'Division · Product':'Team'}</th><th>ยอด Premium</th><th>ยอด Commission</th><th>Achievement (Prem)</th></tr></thead><tbody>${ranked.map(r=>`<tr><td>${r._rank}</td><td>${esc(r.name)}</td><td>${esc(r.sub||'')}</td><td>${bn(r.actualPrem)}</td><td>${bn(r.actualComm)}</td><td>${bp(r.achPrem)}</td></tr>`).join('')||'<tr><td colspan="6">ไม่มีข้อมูล</td></tr>'}</tbody></table></div>
    <p class="tgt-note">ยอดเท่ากันได้อันดับร่วม · ${noRank>0?`ไม่จัดอันดับ ${noRank} รายการที่ยังไม่มียอดบันทึก${RK.crit.startsWith('ach')?' หรือไม่มีเป้า':''} · `:''}ยอดขายสูงสุด กับ Achievement สูงสุด เป็นการวัดผลคนละแบบ จึงเป็นเกณฑ์แยกกัน</p></div>`;
   $('#bres').outerHTML=`<div id="bres">${h}</div>`;
   $('#rkS').onchange=e=>{RK.scope=e.target.value; bRank()}; $('#rkC').onchange=e=>{RK.crit=e.target.value; bRank()};
@@ -635,7 +667,7 @@ async function tLoad(){
 function tDraw(){
   const secs=k=>TG.mode==='team'?['RW','NB'].map(s=>({id:s,rows:TG.lines.map((l,idx)=>({l,idx})).filter(x=>x.l.sec===s).map(x=>({label:x.l.label,vals:x.l[k],canEdit:x.l.canEdit,idx:x.idx,del:true})),sub:`Total - ${s}`}))
     :[{id:'ind',rows:TG.lines.map((l,idx)=>({label:l.label,vals:l[k],canEdit:true,idx})),sub:null}];
-  const o=k=>TG.mode==='team'?{grandLabel:k==='prem'?'Premium Total':'Comm Total',first:'Team'}:{grandLabel:'รวมรายบุคคล',first:'Sales Member',teamVals:TG.teamVals[k],teamName:TG.team};
+  const o=k=>TG.mode==='team'?{grandLabel:k==='prem'?'Premium Total':'Comm Total',first:'Team'}:{grandLabel:'รวมรายบุคคล',first:'Sales',teamVals:TG.teamVals[k],teamName:TG.team};
   const add=TG.mode==='team'&&BM.manageTeams.length?`<div class="tgt-addrow"><b>เพิ่มแถวเป้า</b><select id="aTeam" aria-label="Team">${BM.manageTeams.map(t=>`<option>${t}</option>`).join('')}</select><select id="aProd" aria-label="Product">${BM.products.map(p=>`<option>${p}</option>`).join('')}</select><select id="aBiz" aria-label="Type"><option value="RW">RW</option><option value="NB">NB</option></select><button type="button" class="sec" id="aBtn">+ เพิ่ม</button></div>`:'';
   $('#tBody').innerHTML=`<p class="tgt-note">${TG.mode==='team'?'แก้ตัวเลขในช่องได้โดยตรง หรือคัดลอกจาก Excel แล้ววาง (Ctrl+V) ที่ช่องแรกที่ต้องการ · ช่องว่าง/"-" = 0 · รวมรายเดือนและรวมทั้งปีคำนวณให้อัตโนมัติ · เป้าระดับ Division/Company คือผลรวมของเป้าทีม (ไม่ต้องกรอกซ้ำ จึงไม่มีการบวกซ้ำ)':'เป้ารายบุคคลไม่บังคับ — ใช้คำนวณ Achievement รายคน · แสดงส่วนต่างจากเป้าทีมให้เห็นว่ายังเหลือเป้าที่ยังไม่ได้จัดสรรเท่าไร'}</p>${add}
    <h2 class="tgt-h">PREMIUM TARGET BY ${TG.mode==='team'?'ALL':'MEMBER'} — ${TG.year}</h2>${sheetHTML('prem',secs('prem'),o('prem'))}
@@ -667,7 +699,7 @@ async function tCopy(){
 }
 function tExport(){
   tFlush(); const hdr=['Team','Product','Type',...MTH.map((_,i)=>'M'+(i+1)),'Total'];
-  const rows=[]; ['prem','comm'].forEach(k=>{rows.push([k==='prem'?'PREMIUM TARGET':'COMMISSION TARGET',TG.year]); rows.push(TG.mode==='team'?hdr:['Sales Member','','',...hdr.slice(3)]);
+  const rows=[]; ['prem','comm'].forEach(k=>{rows.push([k==='prem'?'PREMIUM TARGET':'COMMISSION TARGET',TG.year]); rows.push(TG.mode==='team'?hdr:['Sales','','',...hdr.slice(3)]);
     TG.lines.forEach(l=>rows.push([TG.mode==='team'?l.team:l.label,l.product||'',l.biz||'',...l[k],l[k].reduce((a,b)=>a+b,0)])); rows.push([])});
   csvDownload(`target-${TG.mode}-${TG.year}.csv`,rows);
 }
@@ -679,7 +711,7 @@ async function bEntry(){
   b.innerHTML=`<div class="tgt-panel tgt-filters"><div><label for="eY">ปี</label><select id="eY">${BM.years.map(y=>`<option ${y===EF.year?'selected':''}>${y}</option>`).join('')}</select></div>
    <div><label for="eM">เดือน</label><select id="eM">${MTH.map((m,i)=>`<option value="${i+1}" ${i+1===EF.month?'selected':''}>${m}</option>`).join('')}</select></div>
    ${bWide()?`<div><label for="eT">ทีม</label><select id="eT">${BM.manageTeams.map(t=>`<option ${t===EF.team?'selected':''}>${t}</option>`).join('')}</select></div>`:`<div><label>ทีม</label><b class="tgt-fix">${esc(EF.team)}</b></div>`}
-   <div class="tgt-actions"><button type="button" class="act" id="eSave">บันทึกทั้งหมด</button><button type="button" class="sec" id="eExp">Export CSV</button>${BM.role==='CEO'&&BM.sampleCount>0?'<button type="button" class="sec" id="eClr">ล้างข้อมูลตัวอย่าง</button>':''}</div></div>
+   <div class="tgt-actions"><button type="button" class="act" id="eSave">บันทึกทั้งหมด</button><button type="button" class="sec" id="eExp">Export CSV</button>${BM.canClearSample&&BM.sampleCount>0?'<button type="button" class="sec" id="eClr">ล้างข้อมูลตัวอย่าง</button>':''}</div></div>
    <div id="eBody" class="tgt-panel">กำลังโหลด…</div>`;
   const chg=(id,k,num)=>{$(id).onchange=e=>{if(BDIRTY&&!confirm('มีข้อมูลที่ยังไม่ได้บันทึก ต้องการทิ้งการแก้ไขหรือไม่?')){e.target.value=EF[k];return} BDIRTY=false; EF[k]=num?+e.target.value:e.target.value; bEntry()}};
   chg('#eY','year',1); chg('#eM','month',1); if($('#eT')) chg('#eT','team');
@@ -693,7 +725,7 @@ function eDraw(){
   const body=EF.rows.map((r,i)=>`<tr data-row data-sec="a" data-idx="${i}"><td class="tgt-lbl">${esc(r.name)}${r.sample?' <span class="tgt-tag">ตัวอย่าง</span>':''}</td>${cell(r.nbPrem,0,i)}${cell(r.rwPrem,1,i)}<td class="tt" data-t="p">-</td>${cell(r.nbComm,3,i)}${cell(r.rwComm,4,i)}<td class="tt" data-t="c">-</td>
     <td><input class="tgt-in ed rm" data-k="actr" data-m="6" maxlength="500" placeholder="หมายเหตุ / เหตุผลกรณีติดลบ" value="${esc(r.remark)}" aria-label="Remark ${esc(r.name)}"></td><td class="tgt-upd">${r.has?esc((r.updatedBy||'')+' · '+(r.updatedAt||'').slice(0,16)):'<small>ยังไม่บันทึก</small>'}</td></tr>`).join('');
   $('#eBody').innerHTML=`<p class="tgt-note">กรอกยอดจริงของลูกทีมทุกคนในหน้าเดียว แล้วกด "บันทึกทั้งหมด" · <b>ช่องว่าง = ยังไม่บันทึก</b> (ต่างจาก 0 ที่หมายถึงบันทึกว่าไม่มียอด) · ยอดติดลบ (ยกเลิก/ปรับปรุง) ต้องใส่เหตุผลในช่อง Remark · แก้ซ้ำเดือนเดิมจะอัปเดตรายการเดิม ไม่สร้างซ้ำ · วางจาก Excel ได้ (Ctrl+V) · Product: <b>${esc(EF.product)}</b> (ตามทีม) · ยอดทีมรวมจากลูกทีมอัตโนมัติ</p>
-   <h2 class="tgt-h">${esc(EF.team)} — ${MTH[EF.month-1]} ${EF.year}</h2><div class="tgt-scroll tgt-sheet"><table class="tgt-sheettbl tgt-act"><thead><tr><th>Sales Member</th><th>NB Premium</th><th>RW Premium</th><th>Total Premium</th><th>NB Commission</th><th>RW Commission</th><th>Total Commission</th><th>Remark</th><th>อัปเดตล่าสุด</th></tr></thead>
+   <h2 class="tgt-h">${esc(EF.team)} — ${MTH[EF.month-1]} ${EF.year}</h2><div class="tgt-scroll tgt-sheet"><table class="tgt-sheettbl tgt-act"><thead><tr><th>Sales</th><th>NB Premium</th><th>RW Premium</th><th>Total Premium</th><th>NB Commission</th><th>RW Commission</th><th>Total Commission</th><th>Remark</th><th>อัปเดตล่าสุด</th></tr></thead>
    <tbody>${body||'<tr><td colspan="9">ทีมนี้ยังไม่มีสมาชิก</td></tr>'}</tbody><tfoot><tr class="tgt-grand"><td>รวมทีม (อัตโนมัติ)</td><td data-f="0">-</td><td data-f="1">-</td><td data-f="p">-</td><td data-f="3">-</td><td data-f="4">-</td><td data-f="c">-</td><td></td><td></td></tr></tfoot></table></div>`;
   const tb=$('#eBody table'); const calc=()=>{const sum={};
     tb.querySelectorAll('tbody tr[data-row]').forEach(tr=>{const g=c=>{const v=pn(tr.querySelector(`.tgt-in[data-m="${c}"]`).value); return v==null||isNaN(v)?0:v}; const p=g(0)+g(1),c2=g(3)+g(4); tr.querySelector('[data-t="p"]').textContent=bn(p); tr.querySelector('[data-t="c"]').textContent=bn(c2); [0,1,3,4].forEach(c=>sum[c]=(sum[c]||0)+g(c)); sum.p=(sum.p||0)+p; sum.c=(sum.c||0)+c2});
@@ -714,7 +746,7 @@ async function eSave(){
   if(r.status===200){BDIRTY=false; toast(`บันทึกแล้ว (${r.data.saved} รายการที่มีการเปลี่ยนแปลง)`); const m=await api('/api/bgt/meta'); if(m.status===200) BM=m.data; bEntry()} else toast(`บันทึกไม่สำเร็จ (${r.status}): ${r.data?.error||''}`+(r.status===409?' — กดแท็บนี้ใหม่เพื่อโหลดข้อมูลล่าสุด':''),'bad');
 }
 function eExport(){
-  const rows=[['Sales Member','NB Premium','RW Premium','Total Premium','NB Commission','RW Commission','Total Commission','Remark','Updated By','Updated At']];
+  const rows=[['Sales','NB Premium','RW Premium','Total Premium','NB Commission','RW Commission','Total Commission','Remark','Updated By','Updated At']];
   $('#eBody table').querySelectorAll('tbody tr[data-row]').forEach(tr=>{const r=EF.rows[+tr.dataset.idx]; const g=c=>pn(tr.querySelector(`.tgt-in[data-m="${c}"]`).value); const a=g(0),b=g(1),c=g(3),d=g(4);
     rows.push([r.name,a??'',b??'',(a||0)+(b||0),c??'',d??'',(c||0)+(d||0),tr.querySelector('.rm').value,r.updatedBy||'',r.updatedAt||''])});
   csvDownload(`actual-${EF.team}-${EF.year}-${String(EF.month).padStart(2,'0')}.csv`,rows);
@@ -767,13 +799,13 @@ async function adminTeams(){
   const members=teams.flatMap(t=>t.members.filter(m=>m.active).map(m=>({...m,team:t.name})));
   const pend=D.moves.filter(m=>m.status==='pending');
   $('#adm').innerHTML=`<div class="box"><b>จัดการทีมและลูกทีม</b><p class="hint" style="margin:6px 0 0">ทุกการแก้ไขบันทึกใน Audit log · ลบทีมที่มีข้อมูลไม่ได้ (ปิดใช้งานแทน) · เดือนปัจจุบัน ${esc(D.month)}</p></div><div id="tmsg"></div>
-  <div class="box"><h3>รายชื่อทีม</h3><div class="tbl"><table><tr><th>ลำดับ</th><th>ชื่อทีม</th><th>Division</th><th>Product</th><th>Senior Manager</th><th>Manager</th><th>สมาชิก</th><th>ดีลเปิด</th><th>ใช้งาน</th><th></th></tr>`+
+  <div class="box"><h3>รายชื่อทีม</h3><div class="tbl"><table><tr><th>ลำดับ</th><th>ชื่อทีม</th><th>Division</th><th>Product</th><th>VP / AVP</th><th>M</th><th>AM / Sale Rep.</th><th>ดีลเปิด</th><th>ใช้งาน</th><th></th></tr>`+
   teams.map((t,i)=>`<tr data-t="${esc(t.id)}" style="${t.active?'':'opacity:.6'}"><td><button data-up="${i}" ${i===0?'disabled':''} aria-label="ขึ้น">↑</button><button data-dn="${i}" ${i===teams.length-1?'disabled':''} aria-label="ลง">↓</button></td>
    <td><input name="name" value="${esc(t.name)}" maxlength="20" style="width:90px"></td>
    <td><select name="division">${optList(D.divisions,t.division)}</select></td><td><select name="product">${optList(D.products,t.product)}</select></td>
-   <td><select name="sm" data-smt="${esc(t.id)}" aria-label="Senior Manager ของทีม ${esc(t.name)}">${optList((D.smCandidates||[]).map(x=>[x.id,x.name]).concat(t.sm&&!(D.smCandidates||[]).some(x=>x.id===t.sm.id)?[[t.sm.id,t.sm.name+' (ปิด)']]:[]),t.sm?t.sm.id:'','— ไม่มี —')}</select></td>
-   <td>${t.manager?esc(t.manager.name):'<span class="hint">ไม่มี</span>'}</td>
-   <td>${t.members.filter(m=>m.active).length}<div class="hint">${t.members.map(m=>esc(m.name)+(m.active?'':' (ปิด)')).join(', ')}</div></td>
+   <td>${(t.leaders||[]).length?t.leaders.map(x=>`${esc(x.name)} <span class="hint">${esc(x.role)}</span>`).join('<br>'):'<span class="hint">ไม่มี</span>'}</td>
+   <td>${t.manager?esc(t.manager.name)+(t.manager.type?` <span class="hint">${esc(t.manager.type)}</span>`:''):'<span class="hint">ไม่มี</span>'}</td>
+   <td>${t.members.filter(m=>m.active).length}<div class="hint">${t.members.map(m=>`${esc(m.name)} (${esc(m.role)}${m.type?' · '+esc(m.type):''}${m.active?'':' · ปิด'})`).join(', ')}</div></td>
    <td>${t.refs.openDeals}<div class="hint">ทั้งหมด ${t.refs.deals}</div></td>
    <td><input type="checkbox" name="active" ${t.active?'checked':''}></td>
    <td><button class="act" data-save="${esc(t.id)}">บันทึก</button> <button data-del="${esc(t.id)}" ${t.canDelete?'':'disabled title="มีข้อมูลอ้างอิง ลบไม่ได้ — ปิดใช้งานแทน"'}>ลบ</button> <span class="hint" data-msg></span></td></tr>`).join('')+
@@ -785,14 +817,14 @@ async function adminTeams(){
    <label>เหตุผล<br><input id="mvReason" maxlength="200" style="width:200px" placeholder="เช่น ปรับโครงสร้างทีม"></label></div>
    <div id="mvDeals" style="margin-top:10px"></div><div style="margin-top:10px"><button id="mvPrev">ดูสรุปก่อนยืนยัน</button> <button class="act" id="mvGo" disabled>ยืนยันการย้าย</button></div><div id="mvOut" class="hint" style="margin-top:8px"></div>
    <p class="hint">ข้อมูลย้อนหลังไม่ย้ายตาม: ยอดจริงก่อนเดือนที่มีผลยังนับให้ทีมเดิม · ตั้งล่วงหน้าได้ ระบบจะใช้จริงเมื่อถึงเดือนนั้น</p></div>
-  <div class="box"><h3>เปลี่ยน Manager ของทีม</h3><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+  <div class="box"><h3>เปลี่ยน M ของทีม</h3><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
    <label>ทีม<br><select id="mgTeam">${optList(active.map(t=>[t.id,t.name+(t.manager?' (ปัจจุบัน: '+t.manager.name+')':'')]),'','— เลือกทีม —')}</select></label>
-   <label>Manager คนใหม่ (ต้องเป็นคนในทีมนั้น)<br><select id="mgUser"><option value="">— เลือกทีมก่อน —</option></select></label>
+   <label>M คนใหม่ (ต้องเป็นคนในทีมนั้น)<br><select id="mgUser"><option value="">— เลือกทีมก่อน —</option></select></label>
    <label>เดือนที่มีผล<br><input type="month" id="mgEff" value="${esc(D.month)}" max="${esc(D.month)}"></label>
-   <label>เหตุผล<br><input id="mgReason" maxlength="200" style="width:200px"></label><button class="act" id="mgGo">เปลี่ยน Manager</button></div><div id="mgOut" class="hint" style="margin-top:8px"></div>
-   <p class="hint">1 ทีมมี Manager ได้ทีละ 1 คน · Manager คนเดิมจะกลับเป็นสมาชิกของทีม · ต้องมีผลไม่เกินเดือนปัจจุบัน</p></div>
+   <label>เหตุผล<br><input id="mgReason" maxlength="200" style="width:200px"></label><button class="act" id="mgGo">เปลี่ยน M</button></div><div id="mgOut" class="hint" style="margin-top:8px"></div>
+   <p class="hint">1 ทีมมี M ได้ทีละ 1 คน · M คนเดิมจะกลับเป็น AM ของทีม (เปลี่ยนเป็น Sale Rep. ได้ที่หน้าผู้ใช้) · ผู้ดูแลหลายทีม (VP / AVP) กำหนดที่หน้าผู้ใช้ · ต้องมีผลไม่เกินเดือนปัจจุบัน</p></div>
   <div class="box"><h3>การย้ายล่วงหน้าที่ยังไม่มีผล (${pend.length})</h3>${pend.length?`<table><tr><th>คน</th><th>จาก → ไป</th><th>มีผล</th><th>ดีลเปิด</th><th>เหตุผล</th><th></th></tr>`+pend.map(m=>`<tr><td>${esc(m.userName)}</td><td>${esc(m.fromTeam)} → ${esc(m.toTeam)}</td><td>${esc(m.eff)}</td><td>${m.dealMode==='follow'?'ย้ายตามคน':m.dealMode==='stay'?'โอนให้ '+esc(m.dealToName||''):'-'}</td><td>${esc(m.reason)}</td><td><button data-cancel="${m.id}">ยกเลิก</button></td></tr>`).join('')+`</table>`:'<span class="hint">ไม่มี</span>'}</div>
-  <details class="box"><summary><b>ประวัติสมาชิก / Manager ของทีม</b></summary><div class="tbl"><table><tr><th>ประเภท</th><th>คน</th><th>ทีม</th><th>ตั้งแต่</th><th>ถึง</th></tr>`+D.history.filter(h=>h.from!=='2000-01'||h.to||true).map(h=>`<tr><td>${h.kind==='manager'?'Manager':'สมาชิก'}</td><td>${esc(h.userName)}</td><td>${esc(h.team)}</td><td>${h.from==='2000-01'?'เริ่มต้น':esc(h.from)}</td><td>${h.to?esc(h.to):'ปัจจุบัน'}</td></tr>`).join('')+`</table></div></details>`;
+  <details class="box"><summary><b>ประวัติคนในทีม</b></summary><div class="tbl"><table><tr><th>ประเภท</th><th>คน</th><th>ทีม</th><th>ตั้งแต่</th><th>ถึง</th></tr>`+D.history.filter(h=>h.from!=='2000-01'||h.to||true).map(h=>`<tr><td>${h.kind==='manager'?'M':'AM / Sale Rep.'}</td><td>${esc(h.userName)}</td><td>${esc(h.team)}</td><td>${h.from==='2000-01'?'เริ่มต้น':esc(h.from)}</td><td>${h.to?esc(h.to):'ปัจจุบัน'}</td></tr>`).join('')+`</table></div></details>`;
   const say=(sel,ok,t)=>{const m=typeof sel==='string'?$(sel):sel; if(m){m.style.color=ok?'var(--ok)':'var(--bad)'; m.textContent=t}};
   const byId=Object.fromEntries(teams.map(t=>[t.id,t]));
   // ย้ายลูกทีม: แสดงตัวเลือกจัดการดีลเปิด (บังคับเลือก)
@@ -808,9 +840,9 @@ async function adminTeams(){
   $('#mvUser').onchange=refreshDeals;
   $('#mvPrev').onclick=async()=>{const rr=await api('/api/admin/teams/transfer?preview=1','POST',mvBody()); if(rr.status===200){$('#mvOut').style.color='var(--ink)';$('#mvOut').innerHTML='<b>สรุป:</b> '+esc(rr.data.summary);$('#mvGo').disabled=false} else {say('#mvOut',false,rr.data?.error||'ไม่สำเร็จ');$('#mvGo').disabled=true}};
   $('#mvGo').onclick=async()=>{if(!confirm('ยืนยันการย้ายตามสรุปด้านบน?')) return; const rr=await api('/api/admin/teams/transfer','POST',mvBody()); if(rr.status===200){admToast(rr.data.applied?'ย้ายแล้ว':'ตั้งการย้ายล่วงหน้าแล้ว');adminTeams()} else say('#mvOut',false,rr.data?.error||'ไม่สำเร็จ')};
-  $('#mgTeam').onchange=()=>{const t=byId[$('#mgTeam').value]; $('#mgUser').innerHTML=t?optList(t.members.filter(m=>m.active&&!m.placeholder).map(m=>[m.id,m.name]).concat(t.manager?[[t.manager.id,t.manager.name+' (Manager ปัจจุบัน)']]:[]),'','— เลือกคน —'):'<option value="">— เลือกทีมก่อน —</option>'};
-  $('#mgGo').onclick=async()=>{const t=byId[$('#mgTeam').value]; if(!t){say('#mgOut',false,'เลือกทีมก่อน');return} if(!confirm('เปลี่ยน Manager ของทีม '+t.name+' ?')) return;
-    const rr=await api('/api/admin/teams/'+encodeURIComponent(t.id)+'/manager','POST',{userId:$('#mgUser').value,eff:$('#mgEff').value,reason:$('#mgReason').value}); if(rr.status===200){admToast('เปลี่ยน Manager แล้ว');adminTeams()} else say('#mgOut',false,rr.data?.error||'ไม่สำเร็จ')};
+  $('#mgTeam').onchange=()=>{const t=byId[$('#mgTeam').value]; $('#mgUser').innerHTML=t?optList(t.members.filter(m=>m.active&&!m.placeholder).map(m=>[m.id,m.name]).concat(t.manager?[[t.manager.id,t.manager.name+' (M ปัจจุบัน)']]:[]),'','— เลือกคน —'):'<option value="">— เลือกทีมก่อน —</option>'};
+  $('#mgGo').onclick=async()=>{const t=byId[$('#mgTeam').value]; if(!t){say('#mgOut',false,'เลือกทีมก่อน');return} if(!confirm('เปลี่ยน M ของทีม '+t.name+' ?')) return;
+    const rr=await api('/api/admin/teams/'+encodeURIComponent(t.id)+'/manager','POST',{userId:$('#mgUser').value,eff:$('#mgEff').value,reason:$('#mgReason').value}); if(rr.status===200){admToast('เปลี่ยน M แล้ว');adminTeams()} else say('#mgOut',false,rr.data?.error||'ไม่สำเร็จ')};
   $('#adm').onclick=async e=>{const d=e.target.dataset, tr=e.target.closest('tr');
     if(d.add){const b={name:tr.querySelector('[name=name]').value,division:tr.querySelector('[name=division]').value,product:tr.querySelector('[name=product]').value}; const rr=await api('/api/admin/teams','POST',b); if(rr.status===200) adminTeams(); else say(tr.querySelector('[data-msg]'),false,rr.data?.error||'ไม่สำเร็จ'); return}
     if(d.save){const b={name:tr.querySelector('[name=name]').value,division:tr.querySelector('[name=division]').value,product:tr.querySelector('[name=product]').value,active:tr.querySelector('[name=active]').checked}; const rr=await api('/api/admin/teams/'+encodeURIComponent(d.save),'PUT',b); if(rr.status===200) adminTeams(); else say(tr.querySelector('[data-msg]'),false,rr.data?.error||'ไม่สำเร็จ'); return}
@@ -818,10 +850,6 @@ async function adminTeams(){
     if(d.up!==undefined||d.dn!==undefined){const i=+(d.up??d.dn), j=d.up!==undefined?i-1:i+1; const ids=teams.map(t=>t.id); [ids[i],ids[j]]=[ids[j],ids[i]]; const rr=await api('/api/admin/teams/reorder','POST',{ids}); if(rr.status===200) adminTeams(); else say('#tmsg',false,rr.data?.error||'ไม่สำเร็จ'); return}
     if(d.cancel){if(!confirm('ยกเลิกการย้ายล่วงหน้านี้?')) return; const rr=await api('/api/admin/teams/moves/'+d.cancel,'DELETE'); if(rr.status===200) adminTeams(); else say('#tmsg',false,rr.data?.error||'ไม่สำเร็จ')}
   };
-  // Senior Manager ผู้ดูแลทีม: มีผลทันทีเมื่อเลือก
-  $('#adm').onchange=async e=>{const id=e.target.dataset.smt; if(!id) return; const t=byId[id], v=e.target.value;
-    if(!confirm(v?`ให้ ${e.target.selectedOptions[0].text} ดูแลทีม ${t.name}? (เห็นและตั้ง Budget ของทีมนี้ได้ทันที)`:`ยกเลิก Senior Manager ของทีม ${t.name}?`)){e.target.value=t.sm?t.sm.id:'';return}
-    const rr=await api('/api/admin/teams/'+encodeURIComponent(id)+'/sm','POST',{userId:v}); if(rr.status===200){admToast('บันทึก Senior Manager ของทีม '+t.name+' แล้ว');adminTeams()} else {admToast(rr.data?.error||'ไม่สำเร็จ','bad'); e.target.value=t.sm?t.sm.id:''}};
 }
 // ---------- ข. นำเข้าข้อมูลจาก Excel (Import Wizard 9 ขั้น) ----------
 const IW_STEPS=['อัปโหลด','เลือก Sheet','ดูตัวอย่าง','แมปคอลัมน์','ตรวจข้อมูล','ตรวจซ้ำ','สรุปก่อนนำเข้า','ยืนยัน','ผลลัพธ์'];
@@ -901,8 +929,8 @@ function iwCheckHtml(rep){
    <div style="margin:6px 0"><button data-iw="insfile">ใช้ชื่อตามไฟล์ทั้งหมด</button> <button data-iw="inssug">ใช้ชื่อที่ระบบแนะนำ (ถ้ามี) ไม่งั้นตามไฟล์</button></div>
    <div class="tbl" style="max-height:340px"><table><tr><th>ชื่อในไฟล์ (รูปแบบที่พบ)</th><th>จำนวน</th><th>ให้ถือเป็น</th></tr>${ui.map(u=>`<tr><td>${u.variants.map(v=>esc(v.raw)).join(' / ')}</td><td>${u.count}</td><td><select data-ins="${esc(u.key)}"><option value="">— เลือก —</option><option value="${esc(u.useFile)}" ${IW.insMap[u.key]===u.useFile?'selected':''}>ชื่อใหม่: ${esc(u.useFile)}</option>${u.suggest?`<option value="${esc(u.suggest)}" ${IW.insMap[u.key]===u.suggest?'selected':''}>แนะนำ: ${esc(u.suggest)}</option>`:''}<option value="__none__" ${IW.insMap[u.key]==='__none__'?'selected':''}>ไม่ระบุ (ข้ามค่านี้)</option>${(IW.insurers||[]).map(x=>`<option value="${esc(x)}" ${IW.insMap[u.key]===x?'selected':''}>${esc(x)}</option>`).join('')}</select></td></tr>`).join('')}</table></div></div>`}
   const uo=rep.owners.unresolved;
-  if(uo.length) h+=`<div class="box"><b>ชื่อเซลส์ที่ยังจับคู่กับบัญชีผู้ใช้ไม่ได้ (${uo.length} ชื่อ)</b> <span class="hint">ห้ามนำเข้าดีลที่ไม่มีเจ้าของ — เลือกบัญชีที่มีอยู่ หรือ “สร้างบัญชีรอเปิดใช้” (ผูกทีมตามแถวในไฟล์) หรือโอนให้ Manager ของทีม</span>
-   <div class="tbl"><table><tr><th>ชื่อในไฟล์</th><th>แถว</th><th>ทีม</th><th>ให้เป็น</th></tr>${uo.map(o=>`<tr><td>${esc(o.name)}</td><td>${o.count}</td><td>${esc((o.teams||[]).join(', '))}</td><td><select data-own="${esc(o.key)}"><option value="">— เลือก —</option>${IW.kind==='prospect'?`<option value="__new__" ${IW.ownMap[o.key]==='__new__'?'selected':''}>สร้างบัญชีรอเปิดใช้ (ชื่อ “${esc(o.name)}”)</option><option value="__manager__" ${IW.ownMap[o.key]==='__manager__'?'selected':''}>Manager ของทีม</option>`:''}${o.suggestions.map(s=>`<option value="${esc(s.id)}" ${IW.ownMap[o.key]===s.id?'selected':''}>${esc(s.name)} (${esc(s.team)}${s.role==='Manager'?' · Manager':''}${s.active?'':' · ปิด'})</option>`).join('')}</select></td></tr>`).join('')}</table></div></div>`;
+  if(uo.length) h+=`<div class="box"><b>ชื่อเซลส์ที่ยังจับคู่กับบัญชีผู้ใช้ไม่ได้ (${uo.length} ชื่อ)</b> <span class="hint">ห้ามนำเข้าดีลที่ไม่มีเจ้าของ — เลือกบัญชีที่มีอยู่ หรือ “สร้างบัญชีรอเปิดใช้” (ผูกทีมตามแถวในไฟล์) หรือโอนให้ M ของทีม</span>
+   <div class="tbl"><table><tr><th>ชื่อในไฟล์</th><th>แถว</th><th>ทีม</th><th>ให้เป็น</th></tr>${uo.map(o=>`<tr><td>${esc(o.name)}</td><td>${o.count}</td><td>${esc((o.teams||[]).join(', '))}</td><td><select data-own="${esc(o.key)}"><option value="">— เลือก —</option>${IW.kind==='prospect'?`<option value="__new__" ${IW.ownMap[o.key]==='__new__'?'selected':''}>สร้างบัญชีรอเปิดใช้ (ชื่อ “${esc(o.name)}”)</option><option value="__manager__" ${IW.ownMap[o.key]==='__manager__'?'selected':''}>M ของทีม</option>`:''}${o.suggestions.map(s=>`<option value="${esc(s.id)}" ${IW.ownMap[o.key]===s.id?'selected':''}>${esc(s.name)} (${esc(s.team)}${s.role==='M'?' · M':''}${s.active?'':' · ปิด'})</option>`).join('')}</select></td></tr>`).join('')}</table></div></div>`;
   if(!rep.blocking.length&&!ui.length&&!uo.length) h+=`<p style="color:var(--ok)"><b>✓ ผ่านการตรวจ — ไปขั้นถัดไปได้</b></p>`;
   h+=`<div style="margin:8px 0"><button data-iw="reanalyze">ตรวจใหม่อีกครั้ง</button></div>`;
   return h;
@@ -952,54 +980,67 @@ function iwBind(){
     if(t.id==='iwOk'){ $('#iwCommit').disabled=!t.checked||S.busy||!(S.report&&S.report.canCommit) }
   };
 }
-const roleShort={Admin:'Admin',CEO:'CEO','Senior Manager':'Senior Manager',Manager:'Manager',Member:'Sales (Member)'};
 const modTh={budget:'Budget',prospect:'Prospect',admin:'จัดการสิทธิ์'};
-// ระยะที่ 7: สิทธิ์ admin ให้ตาม Admin เท่านั้น (CEO ไม่ได้สิทธิ์ admin อัตโนมัติ)
+// สิทธิ์ admin ให้ตาม Admin เท่านั้น
 const defMods=(role,team)=>role==='Admin'?['budget','prospect','admin']:teamless(role)?['budget','prospect']:team==='AE'?['budget']:['budget','prospect'];
 async function adminUsers(){
   const r=await api('/api/admin/users'); if(r.status!==200){$('#adm').innerHTML=`<div class="box err">${esc(r.data?.error||'เปิดไม่ได้')}</div>`;return}
-  const {users,allModules,roles,teams,isAdmin}=r.data;
+  const {users,allModules,roles,teams,isAdmin,types,grantTeams}=r.data;
   // บัญชีที่แก้ได้เฉพาะ Admin: บทบาทระดับสูง หรือมีสิทธิ์ admin
   const locked=u=>!isAdmin&&u.id!==me.id&&(teamless(u.role)||u.modules.includes('admin'));
   const pend=users.filter(u=>u.pending), act=users.filter(u=>!u.pending);
   me.pending=pend.length; renderNav();
-  const roleOpts=(cur)=>(roles.includes(cur)?'':`<option value="${esc(cur)}" selected>${esc(roleShort[cur]||cur)}</option>`)+roles.map(x=>`<option value="${x}" ${x===cur?'selected':''}>${esc(roleShort[x]||x)}</option>`).join('');
+  const roleOpts=(cur)=>(roles.includes(cur)?'':`<option value="${esc(cur)}" selected>${esc(cur)}</option>`)+roles.map(x=>`<option value="${x}" ${x===cur?'selected':''}>${esc(x)}</option>`).join('');
   const teamOpts=(cur)=>`<option value="">— เลือกทีม —</option>`+teams.map(t=>`<option ${t===cur?'selected':''}>${esc(t)}</option>`).join('');
   const modBox=(u,self,pre)=>allModules.map(m=>`<label><input type="checkbox" name="m" value="${m}" ${pre.includes(m)?'checked':''} ${(self||!isAdmin)&&m==='admin'||locked(u)?'disabled':''}>${modTh[m]}</label>`).join('');
-  $('#adm').innerHTML=`<div class="box"><b>วิธีกำหนดสิทธิ์</b><p class="hint" style="margin:6px 0 0">1) ให้พนักงานกด “สมัครสมาชิก” ที่หน้าเข้าสู่ระบบ → 2) คำขอจะขึ้นในกล่อง “รออนุมัติ” ด้านล่าง → 3) เลือก <b>ตำแหน่ง</b> (CEO เห็นทุกทีม · Manager เห็นทั้งทีม · สมาชิก เห็นเฉพาะของตัวเอง) และ <b>ทีม</b> แล้วกด อนุมัติ · การแก้ไขมีผลทันที (ผู้ใช้ต้องรีเฟรชหน้า) และบันทึกใน Audit log · ชื่อที่แสดงของสมาชิกต้องตรงกับชื่อเซลส์ในข้อมูล Prospect จึงจะเห็นดีลของตัวเอง</p></div>
+  // Type (AE / Sale): เฉพาะตำแหน่งที่สังกัดทีม; ทีมที่ดูได้: เฉพาะ VP / AVP
+  const typeSel=(cur,role,dis)=>`<select name="type" aria-label="Type" class="${teamless(role)?'hide':''}" ${dis?'disabled':''}><option value="">— เลือก Type —</option>${types.map(x=>`<option ${x===cur?'selected':''}>${esc(x)}</option>`).join('')}</select><span class="hint ${teamless(role)?'':'hide'}" data-notype>-</span>`;
+  const viewBox=(u,role)=>`<div class="vteams ${isExec(role)?'':'hide'}" data-view><b>ทีมที่ดูได้</b>${isAdmin?`<label><input type="checkbox" data-allteams ${grantTeams.length&&grantTeams.every(t=>u.viewTeams.includes(t))?'checked':''}>ทุกทีม</label>`:''}${grantTeams.map(t=>`<label><input type="checkbox" name="vt" value="${esc(t)}" ${u.viewTeams.includes(t)?'checked':''} ${isAdmin?'':'disabled'}>${esc(t)}</label>`).join('')}</div>`;
+  $('#adm').innerHTML=`<div class="box"><b>วิธีกำหนดสิทธิ์</b><p class="hint" style="margin:6px 0 0">1) ให้พนักงานกด “สมัครสมาชิก” ที่หน้าเข้าสู่ระบบ → 2) คำขอจะขึ้นในกล่อง “รออนุมัติ” ด้านล่าง → 3) เลือก <b>ตำแหน่ง</b> <b>ทีม</b> และ <b>Type</b> (AE หรือ Sale) แล้วกด อนุมัติ · <b>VP / AVP</b> เห็นและแก้ไขได้เฉพาะทีมที่ Admin ติ๊กใน “ทีมที่ดูได้” · <b>M</b> เห็นทั้งทีมของตัวเอง · <b>AM / Sale Rep.</b> เห็นเฉพาะงานของตัวเอง · การแก้ไขมีผลทันที (ผู้ใช้ต้องรีเฟรชหน้า) และบันทึกใน Audit log · ชื่อที่แสดงของ AM / Sale Rep. ต้องตรงกับชื่อเซลส์ในข้อมูล Prospect จึงจะเห็นดีลของตัวเอง</p></div>
   <div id="tmpbox"></div>`+
-  (pend.length?`<div class="box" style="border-color:#e0a82e"><h3>รออนุมัติ (${pend.length})</h3><div class="tbl"><table><tr><th>ผู้สมัคร</th><th>ตำแหน่ง</th><th>ทีม</th><th>เมนูที่ใช้ได้</th><th></th></tr>`+
+  (pend.length?`<div class="box" style="border-color:#e0a82e"><h3>รออนุมัติ (${pend.length})</h3><div class="tbl"><table><tr><th>ผู้สมัคร</th><th>ตำแหน่ง</th><th>ทีม</th><th>Type</th><th>เมนูที่ใช้ได้</th><th></th></tr>`+
     pend.map(u=>`<tr data-u="${esc(u.id)}" data-pend="1"><td><b>${esc(u.name)}</b><div class="hint">${esc(u.id)} · สมัคร ${esc(u.createdAt)}</div></td>
-     <td><select name="role">${roleOpts('Member')}</select></td><td><select name="team">${teamOpts('')}</select></td>
-     <td class="mods">${modBox(u,false,defMods('Member',''))}</td>
+     <td><select name="role">${roleOpts('Sale Rep.')}</select></td><td><select name="team">${teamOpts('')}</select>${viewBox(u,'Sale Rep.')}</td><td>${typeSel('','Sale Rep.')}</td>
+     <td class="mods">${modBox(u,false,defMods('Sale Rep.',''))}</td>
      <td><button class="act" data-ok="${esc(u.id)}">อนุมัติ</button> <button data-no="${esc(u.id)}">ปฏิเสธ</button> <span class="hint" data-msg></span></td></tr>`).join('')+`</table></div></div>`:'')+
-  `<div class="box"><h3>ผู้ใช้ทั้งหมด (${act.length})</h3><div class="tbl"><table><tr><th>ผู้ใช้</th><th>ตำแหน่ง</th><th>ทีม</th><th>เมนูที่ใช้ได้</th><th>เปิดใช้งาน</th><th></th></tr>`+
+  `<div class="box"><h3>ผู้ใช้ทั้งหมด (${act.length})</h3><div class="tbl"><table><tr><th>ผู้ใช้</th><th>ตำแหน่ง</th><th>ทีม</th><th>Type</th><th>เมนูที่ใช้ได้</th><th>เปิดใช้งาน</th><th></th></tr>`+
     act.map(u=>{const self=u.id===me.id;return `<tr data-u="${esc(u.id)}"><td>${u.registered?`<input name="name" value="${esc(u.name)}" maxlength="80" style="width:150px">`:`<b>${esc(u.name)}</b>`}<div class="hint">${esc(u.id)}${u.registered&&!u.placeholder?' · สมัครเอง':''}${u.placeholder?' · บัญชีรอเปิดใช้ (สร้างจากการนำเข้า — เมื่อพร้อมใช้ ติ๊กเปิดใช้งานและรีเซ็ตรหัสผ่าน)':''}${u.mustChange?' · ต้องเปลี่ยนรหัส':''}${u.openDeals?` · ดีลเปิด <b>${u.openDeals}</b>`:''}</div></td>
      <td><select name="role" ${self||locked(u)?'disabled':''}>${roleOpts(u.role)}</select>${locked(u)?'<div class="hint">แก้ได้เฉพาะ Admin</div>':''}</td>
-     <td><select name="team" ${(teamless(u.role)||u.team||locked(u))?'disabled':''} ${u.team&&!teamless(u.role)?'title="ย้ายทีมที่แท็บ ทีมและลูกทีม (เก็บประวัติ + จัดการดีลที่เปิดอยู่)"':''}><option value="">-</option>${teams.map(t=>`<option ${t===u.team?'selected':''}>${esc(t)}</option>`).join('')}${u.team&&!teams.includes(u.team)?`<option selected>${esc(u.team)}</option>`:''}</select>${u.team&&u.role!=='CEO'?'<div class="hint">ย้ายทีม: แท็บ “ทีมและลูกทีม”</div>':''}</td>
+     <td><select name="team" class="${teamless(u.role)?'hide':''}" ${(teamless(u.role)||u.team||locked(u))?'disabled':''} ${u.team&&!teamless(u.role)?'title="ย้ายทีมที่แท็บ ทีมและลูกทีม (เก็บประวัติ + จัดการดีลที่เปิดอยู่)"':''}><option value="">-</option>${teams.map(t=>`<option ${t===u.team?'selected':''}>${esc(t)}</option>`).join('')}${u.team&&!teams.includes(u.team)?`<option selected>${esc(u.team)}</option>`:''}</select>${u.team?'<div class="hint" data-mvhint>ย้ายทีม: แท็บ “ทีมและลูกทีม”</div>':''}${viewBox(u,u.role)}</td><td>${typeSel(u.type,u.role,locked(u))}${!teamless(u.role)&&!u.type?'<div class="hint" data-notset>ยังไม่ระบุ</div>':''}</td>
      <td class="mods">${modBox(u,self,u.modules)}</td>
-     <td><input type="checkbox" name="active" ${u.active?'checked':''} ${self||locked(u)?'disabled':''}></td><td>${locked(u)?'':`<button class="act" data-save="${esc(u.id)}">บันทึก</button>`} ${self||locked(u)?'':`<button data-reset="${esc(u.id)}" title="ออกรหัสผ่านชั่วคราวให้ผู้ใช้">รีเซ็ตรหัสผ่าน</button>`} ${u.openDeals?`<button data-td="${esc(u.id)}" title="โอนดีลที่ยังเปิดอยู่ทั้งหมดให้คนอื่น (จำเป็นก่อนปิดบัญชี)">โอนดีลทั้งหมดให้…</button>`:''} <span class="hint" data-msg></span></td></tr>`}).join('')+`</table></div></div>`;
-  const rowBody=tr=>({role:tr.querySelector('[name=role]').value,team:tr.querySelector('[name=team]').value||null,active:tr.dataset.pend?true:tr.querySelector('[name=active]').checked,modules:[...tr.querySelectorAll('[name=m]:checked')].map(x=>x.value)});
+     <td><input type="checkbox" name="active" ${u.active?'checked':''} ${self||locked(u)?'disabled':''}></td><td class="acts">${locked(u)?'':`<button class="act" data-save="${esc(u.id)}">บันทึก</button>`} ${self||locked(u)?'':`<button data-reset="${esc(u.id)}" title="ออกรหัสผ่านชั่วคราวให้ผู้ใช้">รีเซ็ตรหัสผ่าน</button>`} ${u.openDeals?`<button data-td="${esc(u.id)}" title="โอนดีลที่ยังเปิดอยู่ทั้งหมดให้คนอื่น (จำเป็นก่อนปิดบัญชี)">โอนดีลทั้งหมดให้…</button>`:''} ${isAdmin&&!self?`<button data-deluser="${esc(u.id)}" class="danger" title="ลบบัญชีออกจากระบบถาวร">ลบผู้ใช้</button>`:''} <span class="hint" data-msg></span></td></tr>`}).join('')+`</table></div></div>`;
+  const rowBody=tr=>{const role=tr.querySelector('[name=role]').value; const b={role,team:tr.querySelector('[name=team]').value||null,active:tr.dataset.pend?true:tr.querySelector('[name=active]').checked,modules:[...tr.querySelectorAll('[name=m]:checked')].map(x=>x.value)};
+    if(!teamless(role)) b.type=tr.querySelector('[name=type]').value; if(isExec(role)&&isAdmin) b.viewTeams=[...tr.querySelectorAll('[name=vt]:checked')].map(x=>x.value); return b};
+  const rowBad=b=>!teamless(b.role)&&!b.team?'กรุณาเลือกทีม':!teamless(b.role)&&!b.type?'กรุณาเลือก Type (AE หรือ Sale)':isExec(b.role)&&isAdmin&&!b.viewTeams.length?'กรุณาติ๊กทีมที่ดูได้อย่างน้อย 1 ทีม':'';
   const say=(tr,ok,t)=>{const m=tr.querySelector('[data-msg]'); m.style.color=ok?'var(--ok)':'var(--bad)'; m.textContent=t};
   $('#adm').onclick=async e=>{
     const d=e.target.dataset; const tr=e.target.closest('tr');
-    if(d.ok){ const body=rowBody(tr); if(!teamless(body.role)&&!body.team){say(tr,false,'กรุณาเลือกทีม');return}
+    if(d.ok){ const body=rowBody(tr), bad=rowBad(body); if(bad){say(tr,false,bad);return}
       const rr=await api('/api/admin/users/'+encodeURIComponent(d.ok),'PUT',body); if(rr.status===200) adminUsers(); else say(tr,false,rr.data?.error||'ไม่สำเร็จ'); return }
     if(d.no){ if(!confirm('ปฏิเสธและลบคำขอสมัครของ '+d.no+' ?')) return; const rr=await api('/api/admin/users/'+encodeURIComponent(d.no)+'/reject','POST'); if(rr.status===200) adminUsers(); else say(tr,false,rr.data?.error||'ไม่สำเร็จ'); return }
     if(d.reset){ if(!confirm('ออกรหัสผ่านชั่วคราวให้ '+d.reset+' ?\nรหัสเดิมจะใช้ไม่ได้ทันที และผู้ใช้ต้องตั้งรหัสใหม่เมื่อเข้าครั้งแรก')) return;
       const rr=await api('/api/admin/users/'+encodeURIComponent(d.reset)+'/reset-password','POST');
       if(rr.status===200) $('#tmpbox').innerHTML=`<div class="box" style="border-color:#2e9d5b"><b>รหัสผ่านชั่วคราวของ ${esc(d.reset)}:</b> <code style="font-size:16px;user-select:all">${esc(rr.data.tempPassword)}</code><p class="hint" style="margin:6px 0 0">แสดงครั้งเดียว — ส่งให้ผู้ใช้ทางช่องทางที่ปลอดภัย ผู้ใช้จะถูกบังคับให้เปลี่ยนรหัสเมื่อเข้าสู่ระบบ</p></div>`;
       else say(tr,false,rr.data?.error||'ไม่สำเร็จ'); return }
-    if(d.td){ const from=users.find(x=>x.id===d.td); const cand=users.filter(x=>!x.pending&&x.active&&x.id!==d.td&&(x.role==='Member'||x.role==='Manager')&&x.team); const same=cand.filter(x=>x.team===from.team);
+    if(d.td){ const from=users.find(x=>x.id===d.td); const cand=users.filter(x=>!x.pending&&x.active&&x.id!==d.td&&!teamless(x.role)&&x.team); const same=cand.filter(x=>x.team===from.team);
       const pick=prompt('โอนดีลที่เปิดอยู่ '+from.openDeals+' รายการของ '+from.name+' ให้ใคร? พิมพ์รหัสผู้ใช้\n\nคนในทีมเดียวกัน: '+same.map(x=>x.id+' ('+x.name+')').join(', '),(same[0]||{}).id||''); if(!pick) return;
       const why=prompt('เหตุผล (บังคับ เก็บใน Audit log)','ลาออก/โอนงาน'); if(!why) return;
       const rr=await api('/api/admin/users/'+encodeURIComponent(d.td)+'/transfer-deals','POST',{toUserId:pick.trim(),reason:why}); if(rr.status===200){admToast('โอน '+rr.data.transferred+' ดีลแล้ว'); adminUsers()} else say(tr,false,rr.data?.error||'ไม่สำเร็จ'); return }
-    if(d.save){ const body=rowBody(tr); const nm=tr.querySelector('[name=name]'); if(nm) body.name=nm.value;
+    if(d.deluser){ const x=users.find(v=>v.id===d.deluser);
+      if(x.openDeals){say(tr,false,`ลบไม่ได้: ยังมีดีลที่เปิดอยู่ ${x.openDeals} รายการ — โอนดีลให้คนอื่นก่อน`);return}
+      const typed=prompt(`ลบผู้ใช้ ${x.name} ออกจากระบบถาวร?\n\nบัญชีนี้จะเข้าระบบไม่ได้อีกและกู้คืนไม่ได้ (ถ้าต้องการหยุดใช้ชั่วคราว ให้เอาติ๊ก “เปิดใช้งาน” ออกแทน)\nดีลที่ปิดแล้วและยอด Budget เดิมยังอยู่ในชื่อเดิม\n\nพิมพ์ชื่อผู้ใช้ ${x.id} เพื่อยืนยัน`,''); if(typed==null) return;
+      if(typed.trim()!==x.id){say(tr,false,'ชื่อผู้ใช้ที่พิมพ์ไม่ตรง — ยังไม่ได้ลบ');return}
+      const rr=await api('/api/admin/users/'+encodeURIComponent(x.id),'DELETE'); if(rr.status===200){admToast('ลบผู้ใช้ '+x.name+' แล้ว'+(rr.data.kept?' (ดีล/ยอดเดิมยังอยู่ในชื่อเดิม)':'')); adminUsers()} else say(tr,false,rr.data?.error||'ไม่สำเร็จ'); return }
+    if(d.save){ const body=rowBody(tr), bad=body.active&&d.save!==me.id?rowBad(body):''; if(bad){say(tr,false,bad);return} const nm=tr.querySelector('[name=name]'); if(nm) body.name=nm.value;
       if(d.save===me.id){body.role=me.role;body.active=true;if(!body.modules.includes('admin'))body.modules.push('admin')}
       const rr=await api('/api/admin/users/'+encodeURIComponent(d.save),'PUT',body); say(tr,rr.status===200,rr.status===200?'บันทึกแล้ว':(rr.data?.error||'ไม่สำเร็จ')); }
   };
   $('#adm').onchange=e=>{const tr=e.target.closest('tr'); if(!tr) return;
-    if(e.target.name==='role'){ const tl=teamless(e.target.value), ts=tr.querySelector('[name=team]'); if(tl){ts.disabled=true;ts.value=''} else if(tr.dataset.pend||!ts.value) ts.disabled=false }
+    if(e.target.name==='role'){ const rl=e.target.value, tl=teamless(rl), ts=tr.querySelector('[name=team]'); if(tl){ts.disabled=true;ts.value=''} else if(tr.dataset.pend||!ts.value) ts.disabled=false;
+      const show=(q,on)=>{const x=tr.querySelector(q); if(x) x.classList.toggle('hide',!on)}; show('[name=team]',!tl); show('[data-mvhint]',!tl); show('[name=type]',!tl); show('[data-notype]',tl); show('[data-view]',isExec(rl)) }
+    if(e.target.dataset.allteams!==undefined) tr.querySelectorAll('[name=vt]').forEach(c=>c.checked=e.target.checked);
+    if(e.target.name==='type'&&e.target.value) tr.querySelector('[data-notset]')?.remove();
+    if(e.target.name==='vt'){ const all=tr.querySelector('[data-allteams]'); if(all) all.checked=[...tr.querySelectorAll('[name=vt]')].every(c=>c.checked) }
     if(tr.dataset.pend&&(e.target.name==='role'||e.target.name==='team')){ const m=defMods(tr.querySelector('[name=role]').value,tr.querySelector('[name=team]').value); tr.querySelectorAll('[name=m]').forEach(c=>c.checked=m.includes(c.value)) } };
 }
 // ระยะที่ 7: แสดงข้อมูลก่อน/หลังแก้ไข (เฉพาะช่องที่เปลี่ยน; สร้างใหม่/ลบ แสดงทุกช่องที่มีค่า)
@@ -1025,7 +1066,7 @@ async function adminTrash(){
 }
 async function adminAudit(){
   const r=await api('/api/admin/audit');
-  $('#adm').innerHTML=(me.role==='CEO'||me.role==='Admin'?`<div class="box"><b>สำรองข้อมูล</b><div class="note">ดาวน์โหลดสำเนาข้อมูลงานทั้งหมด (ผู้ใช้ ทีม ดีล Budget ประวัติ Audit log) เป็นไฟล์ JSON ไม่รวมรหัสผ่าน ไฟล์นี้มีข้อมูลเบี้ยจริง เก็บในที่ปลอดภัย ห้ามส่งต่อหรืออัปโหลดขึ้นบริการภายนอก</div>
+  $('#adm').innerHTML=(me.role==='Admin'?`<div class="box"><b>สำรองข้อมูล</b><div class="note">ดาวน์โหลดสำเนาข้อมูลงานทั้งหมด (ผู้ใช้ ทีม ดีล Budget ประวัติ Audit log) เป็นไฟล์ JSON ไม่รวมรหัสผ่าน ไฟล์นี้มีข้อมูลเบี้ยจริง เก็บในที่ปลอดภัย ห้ามส่งต่อหรืออัปโหลดขึ้นบริการภายนอก</div>
     <button type="button" class="sec" id="bkDl">ดาวน์โหลดไฟล์สำรอง (JSON)</button> <span id="bkMsg" class="note"></span></div>`:'')+`<div class="box"><div class="tbl"><table><tr><th>เวลา</th><th>ผู้ใช้</th><th>การกระทำ</th><th>เป้าหมาย</th><th>ผล</th><th>รายละเอียด</th></tr>`+(r.data||[]).map(a=>`<tr><td>${esc(a.time)}</td><td>${esc(a.user)}</td><td>${esc(a.action)}</td><td>${esc(a.target)}</td><td><span class="tag ${a.result.startsWith('OK')?'OK':'DENIED'}">${esc(a.result)}</span></td><td>${esc(a.detail)}${auditDiff(a)}</td></tr>`).join('')+`</table></div></div>`;
   if($('#bkDl')) $('#bkDl').onclick=async()=>{
     const b=$('#bkDl'); b.disabled=true; $('#bkMsg').textContent='กำลังเตรียมไฟล์…';

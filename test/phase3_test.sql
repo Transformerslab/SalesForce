@@ -33,14 +33,14 @@ begin
   insert into public.teams(id, name, division, product, active, ord) values
     ('P3A', 'T3A', 'TS', 'Group EB', true, 60), ('P3B', 'T3B', 'AC', 'IL', true, 61), ('P3C', 'T3C', 'TS', 'Group EB', false, 62)
   on conflict (id) do nothing;
-  perform t.user2('p3ceo', 'P3 CEO', 'CEO', null, '{budget,prospect,admin}');
-  perform t.user2('p3ma', 'P3 Mgr A', 'Manager', 'T3A', '{budget,prospect}');
-  perform t.user2('p3a1', 'P3 Sale A1', 'Member', 'T3A', '{budget,prospect}');
-  perform t.user2('p3a2', 'P3 Sale A2', 'Member', 'T3A', '{budget,prospect}');
-  perform t.user2('p3nob', 'P3 No Budget', 'Member', 'T3A', '{prospect}');
-  perform t.user2('p3mb', 'P3 Mgr B', 'Manager', 'T3B', '{budget,prospect}');
-  perform t.user2('p3b1', 'P3 Sale B1', 'Member', 'T3B', '{budget,prospect}');
-  perform t.user2('p3b2', 'P3 Sale B2', 'Member', 'T3B', '{budget,prospect}');
+  perform t.user2('p3ceo', 'P3 CEO', 'VP', null, '{budget,prospect,admin}');
+  perform t.user2('p3ma', 'P3 Mgr A', 'M', 'T3A', '{budget,prospect}');
+  perform t.user2('p3a1', 'P3 Sale A1', 'Sale Rep.', 'T3A', '{budget,prospect}');
+  perform t.user2('p3a2', 'P3 Sale A2', 'Sale Rep.', 'T3A', '{budget,prospect}');
+  perform t.user2('p3nob', 'P3 No Budget', 'Sale Rep.', 'T3A', '{prospect}');
+  perform t.user2('p3mb', 'P3 Mgr B', 'M', 'T3B', '{budget,prospect}');
+  perform t.user2('p3b1', 'P3 Sale B1', 'Sale Rep.', 'T3B', '{budget,prospect}');
+  perform t.user2('p3b2', 'P3 Sale B2', 'Sale Rep.', 'T3B', '{budget,prospect}');
   perform t.signup('p3pend', 'P3 Pending', 'Passw0rd!x');
   reset role;
   cur := public._cur_ym(); prv := public._prev_ym(cur); ycur := extract(year from public._today())::int;
@@ -56,7 +56,7 @@ begin
   perform t.fails('select * from public.member_history', '42501', 'authenticated อ่าน member_history ตรงๆ ไม่ได้');
   perform t.fails($q$insert into public.budget_actuals(id, year, month, team, member_id, product, biz) values ('X', 2030, 1, 'T3A', auth.uid(), 'Group EB', 'NB')$q$, '42501', 'authenticated เพิ่มยอดจริงตรงๆ ไม่ได้');
   perform t.fails($q$select public._bgt_perf(null, 2030, 1, 'month', '', '', '', '')$q$, '42501', 'authenticated เรียก _bgt_perf (ภายใน) ไม่ได้');
-  perform t.fails($q$select public._reconcile(auth.uid(), 'CEO', null, false, '2030-01')$q$, '42501', 'authenticated เรียก _reconcile ไม่ได้');
+  perform t.fails($q$select public._reconcile(auth.uid(), 'VP', null, false, '2030-01')$q$, '42501', 'authenticated เรียก _reconcile ไม่ได้');
   perform t.fails($q$select nextval('public.budget_target_seq')$q$, '42501', 'authenticated ใช้ sequence ของเป้าไม่ได้');
   perform t.as_user('p3pend');
   perform t.fails('select public.api_bgt_meta()', 'PT403', 'ผู้ที่รออนุมัติเรียก Budget ไม่ได้');
@@ -80,15 +80,15 @@ begin
   perform t.ok(t.hist('p3ma') = 'manager:T3A:2000-01..', 'Manager มีประวัติ manager ของทีม');
   perform t.ok(t.hist('p3ceo') = '' and t.hist('p3pend') = '', 'CEO และผู้รออนุมัติไม่มีประวัติสมาชิก');
   reset role;
-  update public.profiles set role = 'CEO', team = null where username = 'p3b2';
+  update public.profiles set role = 'VP', team = null where username = 'p3b2';
   perform t.ok(t.hist('p3b2') = 'member:T3B:2000-01..' || prv, 'ออกจากทีม: ปิดช่วงเดิมที่เดือนก่อนหน้า');
   perform t.ok(position('p3b2' in t.mem_of('T3B', split_part(prv, '-', 1)::int, split_part(prv, '-', 2)::int)) > 0
                and position('p3b2' in t.mem_of('T3B', split_part(cur, '-', 1)::int, split_part(cur, '-', 2)::int)) = 0, 'MembersOf ตามช่วงประวัติ (เดือนก่อนมี เดือนนี้ไม่มี)');
-  update public.profiles set role = 'Member', team = 'T3B' where username = 'p3b2';
+  update public.profiles set role = 'Sale Rep.', team = 'T3B' where username = 'p3b2';
   perform t.ok(t.hist('p3b2') = 'member:T3B:2000-01..' || prv || ',member:T3B:' || cur || '..', 'กลับเข้าทีม: ช่วงใหม่เริ่มเดือนปัจจุบัน');
-  update public.profiles set role = 'CEO', team = null where username = 'p3b2';
+  update public.profiles set role = 'VP', team = null where username = 'p3b2';
   perform t.ok(t.hist('p3b2') = 'member:T3B:2000-01..' || prv, 'ช่วงที่เริ่มหลังเดือนที่ปิดถูกลบทิ้ง (CloseHist)');
-  update public.profiles set role = 'Member', team = 'T3B' where username = 'p3b2';
+  update public.profiles set role = 'Sale Rep.', team = 'T3B' where username = 'p3b2';
   update public.profiles set name = 'P3 Sale B2' where username = 'p3b2';
   perform t.ok(t.hist('p3b2') = 'member:T3B:2000-01..' || prv || ',member:T3B:' || cur || '..', 'แก้ข้อมูลอื่นไม่สร้างประวัติเพิ่ม');
   n := (select count(*) from public.member_history);
@@ -99,13 +99,13 @@ begin
   -- อนุมัติผ่านหน้าจัดการผู้ใช้ = เริ่มประวัติ
   perform t.signup('p3new', 'P3 New', 'Passw0rd!x');
   perform t.as_user('p3ceo');
-  r := public.api_admin_update_user('p3new', '{"role":"Member","team":"T3B","active":true,"modules":["budget"]}');
+  r := public.api_admin_update_user('p3new', '{"role":"Sale Rep.","type":"Sale","team":"T3B","active":true,"modules":["budget"]}');
   perform t.ok(t.hist('p3new') = 'member:T3B:2000-01..', 'อนุมัติบัญชีผ่าน api_admin_update_user แล้วมีประวัติทีม');
 
   -- ===== 3) meta =====
   perform t.as_user('p3ma');
   r := public.api_bgt_meta();
-  perform t.ok(r->>'role' = 'Manager' and r->>'team' = 'T3A' and (r->>'year')::int = ycur and (r->>'month')::int = 1,
+  perform t.ok(r->>'role' = 'M' and r->>'team' = 'T3A' and (r->>'year')::int = ycur and (r->>'month')::int = 1,
                'meta: role/team/ปีปัจจุบัน/เดือน 1 เมื่อยังไม่มียอด');
   perform t.ok(r->'years' @> to_jsonb(array[(r->>'year')::int - 1, (r->>'year')::int, (r->>'year')::int + 1]), 'meta: years มีปีก่อน/ปีนี้/ปีหน้า');
   perform t.ok(r->'manageTeams' = '["T3A"]'::jsonb and jsonb_array_length(r->'teams') = 1 and r->'teams'->0 = '{"team":"T3A","division":"TS","product":"Group EB"}'::jsonb,
@@ -364,7 +364,7 @@ begin
     select 'A9001', 2030, 3, 'T3A', id, 'Group EB', 'NB', 1, 1, true from public.profiles where username = 'p3a1';
   perform t.as_user('p3ma');
   perform t.ok((public.api_bgt_meta()->>'sampleCount')::int = 1, 'meta: นับข้อมูลตัวอย่าง');
-  perform t.fails_msg('select public.api_bgt_clear_sample()', 'PT403', 'เฉพาะ CEO', 'Manager ล้างข้อมูลตัวอย่างไม่ได้');
+  perform t.fails_msg('select public.api_bgt_clear_sample()', 'PT403', 'เฉพาะ VP / AVP', 'Manager ล้างข้อมูลตัวอย่างไม่ได้');
   perform t.as_user('p3ceo');
   r := public.api_bgt_clear_sample();
   perform t.ok(r = '{"actuals":1,"individualTargets":0}'::jsonb and t.audit_last('CLEAR_SAMPLE') = 'budget | OK | actual 1, individual target 0', 'CEO ล้างข้อมูลตัวอย่าง');

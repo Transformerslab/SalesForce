@@ -153,6 +153,7 @@
     ['PUT', /^\/api\/admin\/ui-config$/, (m, b) => rpc('api_admin_set_ui_config', { b: b || {} })],
     ['GET', /^\/api\/admin\/users$/, () => rpc('api_admin_users')],
     ['PUT', /^\/api\/admin\/users\/([^/]+)$/, (m, b) => rpc('api_admin_update_user', { p_id: dec(m[1]), b: b || {} })],
+    ['DELETE', /^\/api\/admin\/users\/([^/]+)$/, (m) => rpc('api_admin_delete_user', { p_id: dec(m[1]) })],
     ['POST', /^\/api\/admin\/users\/([^/]+)\/reject$/, (m) => rpc('api_admin_reject_user', { p_id: dec(m[1]) })],
     ['POST', /^\/api\/admin\/users\/([^/]+)\/reset-password$/, (m) => rpc('api_admin_reset_password', { p_id: dec(m[1]) })],
     ['GET', /^\/api\/admin\/teams$/, () => rpc('api_admin_teams')],
@@ -163,7 +164,6 @@
     ['POST', /^\/api\/admin\/teams\/transfer$/, (m, b, q) => rpc('api_admin_team_transfer', { q, b: b || {} })],
     ['DELETE', /^\/api\/admin\/teams\/moves\/(\d+)$/, (m) => rpc('api_admin_cancel_move', { p_id: +m[1] })],
     ['POST', /^\/api\/admin\/teams\/([^/]+)\/manager$/, (m, b) => rpc('api_admin_team_manager', { p_id: dec(m[1]), b: b || {} })],
-    ['POST', /^\/api\/admin\/teams\/([^/]+)\/sm$/, (m, b) => rpc('api_admin_team_sm', { p_id: dec(m[1]), b: b || {} })],
     ['GET', /^\/api\/admin\/prospects\/trash$/, () => rpc('api_admin_prospects_trash')],
     ['POST', /^\/api\/admin\/prospects\/([^/]+)\/restore$/, (m) => rpc('api_admin_prospect_restore', { p_id: dec(m[1]) })],
     ['POST', /^\/api\/admin\/users\/([^/]+)\/transfer-deals$/, (m, b) => rpc('api_admin_transfer_deals', { p_id: dec(m[1]), b: b || {} })],
@@ -186,6 +186,7 @@
     ['GET', /^\/api\/prospects\/export\.csv$/, (m, b, q) => csv('api_prospects_export', { q })],
     ['GET', /^\/api\/prospects$/, (m, b, q) => rpc('api_prospects', { q })],
     ['POST', /^\/api\/prospects$/, (m, b) => rpc('api_prospect_create', { b: b || {} })],
+    ['GET', /^\/api\/prospects\/([^/]+)\/remarks$/, (m) => rpc('api_prospect_remarks', { p_id: dec(m[1]) })],
     ['PUT', /^\/api\/prospects\/([^/]+)$/, (m, b) => rpc('api_prospect_update', { p_id: dec(m[1]), b: b || {} })],
     ['DELETE', /^\/api\/prospects\/([^/]+)$/, (m) => rpc('api_prospect_delete', { p_id: dec(m[1]) })],
     // Budget (ระยะที่ 3)

@@ -1,5 +1,5 @@
 -- Sales Force on Supabase -- 04: ทีม (พื้นฐาน) + ชื่อหัวข้อ/ลำดับเมนู
--- หมายเหตุ: การย้ายทีมล่วงหน้า / Manager / โอนดีล / เรียงลำดับทีม อยู่ใน 07_team_moves.sql (แทนที่ api_admin_teams ของไฟล์นี้)
+-- หมายเหตุ: การย้ายทีมล่วงหน้า / เปลี่ยน M / โอนดีล / เรียงลำดับทีม อยู่ใน 07_team_moves.sql (แทนที่ api_admin_teams ของไฟล์นี้)
 
 -- จำนวนข้อมูลที่อ้างอิงทีม (ระยะถัดไปจะแทนที่ด้วยการนับ prospects / เป้า / ยอดจริง / ประวัติ)
 create or replace function public._team_refs(p_team text) returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
@@ -30,9 +30,9 @@ begin
     'month', to_char(now() at time zone 'Asia/Bangkok', 'YYYY-MM'),
     'teams', coalesce((select jsonb_agg(jsonb_build_object(
         'id', t.id, 'name', t.name, 'division', t.division, 'product', t.product, 'active', t.active, 'order', t.ord,
-        'manager', (select jsonb_build_object('id', m.username, 'name', m.name) from public.profiles m where m.role = 'Manager' and m.team = t.name and not m.pending and m.active limit 1),
+        'manager', (select jsonb_build_object('id', m.username, 'name', m.name) from public.profiles m where m.role = 'M' and m.team = t.name and not m.pending and m.active limit 1),
         'members', coalesce((select jsonb_agg(jsonb_build_object('id', m.username, 'name', m.name, 'active', m.active, 'placeholder', m.placeholder, 'openDeals', public._open_deals(m.username)) order by m.username)
-                              from public.profiles m where m.role = 'Member' and m.team = t.name and not m.pending), '[]'::jsonb),
+                              from public.profiles m where public._is_sales(m.role) and m.team = t.name and not m.pending), '[]'::jsonb),
         'refs', public._team_refs(t.name), 'canDelete', public._team_ref_total(t.name) = 0) order by t.ord, t.name) from public.teams t), '[]'::jsonb),
     'moves', '[]'::jsonb, 'history', '[]'::jsonb,
     'candidates', coalesce((select jsonb_agg(jsonb_build_object('id', x.username, 'name', x.name, 'role', x.role, 'team', x.team) order by x.username)
@@ -85,7 +85,7 @@ begin
     od := public._team_open_deals(t.name);
     if mem > 0 or od > 0 then
       perform public._log(u.username, 'TEAM_DEACTIVATE', t.name, 'DENIED', 'members=' || mem || ' openDeals=' || od);
-      return public._deny(409, 'ปิดทีมไม่ได้: ยังมีสมาชิก/Manager ' || mem || ' คน และดีลที่เปิดอยู่ ' || od || ' รายการ — ย้ายออกก่อน');
+      return public._deny(409, 'ปิดทีมไม่ได้: ยังมีสมาชิก/M ' || mem || ' คน และดีลที่เปิดอยู่ ' || od || ' รายการ — ย้ายออกก่อน');
     end if;
   end if;
   old := t.name;
