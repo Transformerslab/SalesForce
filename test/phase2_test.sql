@@ -164,7 +164,7 @@ begin
   perform t.denied($q$select public.api_prospect_create('{"company":"สยามทดสอบ","products":"IL","status":"New Business","probability":0.25,"confirmDup":true}')$q$, 409, 'ดีลทีมอื่นที่ Non-active ยังบล็อก');
   perform t.as_user('p2ma');
   perform public.api_prospect_update(id1, base || '{"probability":0,"reason":"ราคาแพงกว่า"}');
-  perform public.api_prospect_update(id2, '{"company":"Siam Test","products":"IL","status":"New Business","probability":0,"reason":"อื่นๆ"}');
+  perform public.api_prospect_update(id2, '{"company":"Siam Test","products":"IL","status":"New Business","probability":0,"reason":"อื่นๆ","reasonNote":"ทดสอบ"}');
   perform t.as_user('p2b1');
   r := public.api_prospects_check_duplicate('{"company":"สยามทดสอบ","companyEn":"Siam Test"}');
   perform t.ok(not (r->>'block')::boolean and jsonb_array_length(r->'matches') = 2 and r->'matches'->0->>'stage' = 'Lose', 'ดีลทีมอื่นที่ Lose ทั้งหมด: เตือนแต่ไม่บล็อก');
@@ -213,7 +213,7 @@ begin
   r := public.api_prospect_update(id1, (r - 'id') || jsonb_build_object('probability', 0.5, 'estPremium', 150000, 'nextDate', to_char(td + 3, 'YYYY-MM-DD'), 'nextAction', 'นัดนำเสนอ', 'team', 'T2B', 'sales', 'P2 Sale B1'));
   perform t.ok(r->>'team' = 'T2A' and r->>'sales' = 'P2 Sale A1' and r->>'probability' = '0.5', 'Member แก้ได้ แต่เปลี่ยนทีม/ผู้รับผิดชอบไม่ได้');
   perform t.ok(r->'history'->2->>'text' = 'สถานะ 25% → 50% (Quotation / Compare)' and r->'history'->1->>'text' = 'EST Premium 100,000 → 150,000'
-               and r->'history'->0->>'text' = 'ตั้งวันติดตาม ' || to_char(td + 3, 'YYYY-MM-DD') || ' · นัดนำเสนอ' and r->'history'->3->>'text' = 'สร้างรายการ (25%)',
+               and r->'history'->0->>'text' = 'ตั้งวันติดตาม ' || to_char(td + 3, 'DD/MM/YYYY') || ' · นัดนำเสนอ' and r->'history'->3->>'text' = 'สร้างรายการ (25%)',
                'ประวัติ: สถานะ, EST Premium, วันติดตาม (ล่าสุดอยู่บน)');
   reset role;
   perform t.ok(exists (select 1 from public.audit_log where action = 'UPDATE_PROSPECT' and target = id1 and result = 'OK' and detail = 'prob 25%->50%; prem 100,000->150,000'), 'audit บันทึกรายละเอียดการแก้ไข');
@@ -243,7 +243,7 @@ begin
   perform public.api_prospect_create(jsonb_build_object('company', 'K ไม่ตั้งวัน', 'products', 'CO-OP', 'status', 'New Business', 'probability', 0.25, 'estPremium', 400000, 'commPct', 0.1));
   perform public.api_prospect_create(jsonb_build_object('company', 'K พักไว้', 'products', 'IL', 'status', 'New Business', 'probability', -1, 'reason', 'รอข้อมูลจากลูกค้า', 'estPremium', 500000, 'commPct', 0.1, 'month', '2', 'nextDate', to_char(td + 30, 'YYYY-MM-DD')));
   perform public.api_prospect_create(jsonb_build_object('company', 'K Won', 'products', 'IL', 'status', 'New Business', 'probability', 1, 'insurer', 'AIA', 'estPremium', 600000, 'commPct', 0.1, 'month', '2'));
-  perform public.api_prospect_create(jsonb_build_object('company', 'K Lose', 'products', 'IL', 'status', 'New Business', 'probability', 0, 'reason', 'อื่นๆ', 'estPremium', 700000, 'commPct', 0.1, 'month', '3'));
+  perform public.api_prospect_create(jsonb_build_object('company', 'K Lose', 'products', 'IL', 'status', 'New Business', 'probability', 0, 'reason', 'อื่นๆ', 'reasonNote', 'ทดสอบ', 'estPremium', 700000, 'commPct', 0.1, 'month', '3'));
   perform t.as_user('p2a2');
   perform public.api_prospect_create(jsonb_build_object('company', 'K ของเพื่อน', 'products', 'IL', 'status', 'New Business', 'probability', 0.5, 'estPremium', 1000, 'commPct', 0.1, 'nextDate', to_char(td - 1, 'YYYY-MM-DD')));
   perform t.as_user('p2a1');

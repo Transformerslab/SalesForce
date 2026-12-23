@@ -72,6 +72,14 @@ create or replace function public._fmt_ts(t timestamptz) returns text language s
   select to_char(t at time zone 'Asia/Bangkok', 'YYYY-MM-DD HH24:MI:SS')
 $$;
 -- updatedAt ใช้กันข้อมูลชนกัน (ส่งกลับมาเทียบตอนบันทึก) จึงละเอียดถึงไมโครวินาที
+-- ข้อความที่คนอ่าน (ประวัติ audit log ข้อความเตือน) ใช้ DD/MM/YYYY ส่วน API ส่ง YYYY-MM-DD แล้วให้หน้าเว็บจัดรูปแบบ (ระยะที่ 11)
+create or replace function public._dmy(d date) returns text language sql immutable as $$ select to_char(d, 'DD/MM/YYYY') $$;
+create or replace function public._dmy_ts(t timestamptz) returns text language sql stable as $$ select to_char(t at time zone 'Asia/Bangkok', 'DD/MM/YYYY HH24:MI') $$;
+create or replace function public._my(ym text) returns text language sql immutable as $$ select right(ym, 2) || '/' || left(ym, 4) $$;   -- 'YYYY-MM' -> 'MM/YYYY'
+-- เหตุผลที่แสดงให้คนอ่าน: "อื่นๆ — รายละเอียด"
+create or replace function public._reason_text(p_reason text, p_note text) returns text language sql immutable as $$
+  select p_reason || case when coalesce(p_note, '') <> '' then ' — ' || p_note else '' end
+$$;
 create or replace function public._fmt_ver(t timestamptz) returns text language sql stable as $$
   select to_char(t at time zone 'Asia/Bangkok', 'YYYY-MM-DD HH24:MI:SS.US')
 $$;
@@ -86,6 +94,18 @@ create table if not exists public.insurers (
 );
 
 alter table public.insurers add column if not exists active boolean not null default true;   -- ระยะที่ 9: ปิดใช้ = ไม่ให้เลือกในดีลใหม่ ดีลเดิมยังอยู่
+-- ระยะที่ 11: วิธีเรียงบริษัทประกัน เก็บใน ui_config.insurer_sort: "alpha" = ตามตัวอักษร (A–Z แล้ว ก–ฮ) อัตโนมัติ / "manual" = Admin จัดเอง (ค่าเริ่มต้น)
+-- เรียงแล้วเขียนลง ord ทุกหน้าที่อ่าน ord (ฟอร์ม Prospect, หน้านำเข้า) จึงได้ลำดับเดียวกัน เรียกทุกครั้งหลังเพิ่มบริษัท
+create or replace function public._ins_mode() returns text language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce((select value #>> '{}' from public.ui_config where key = 'insurer_sort'), 'manual')
+$$;
+create or replace function public._ins_resort() returns void language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if public._ins_mode() <> 'alpha' then return; end if;
+  update public.insurers i set ord = s.n
+    from (select name, row_number() over (order by name collate "und-x-icu", name collate "C") n from public.insurers) s
+    where s.name = i.name and i.ord <> s.n;
+end $$;
 
 create sequence if not exists public.prospect_seq;
 
@@ -155,6 +175,7 @@ create table if not exists public.prospects_trash (
   row         jsonb not null,
   history     jsonb not null default '[]'::jsonb
 );
+alter table public.prospects add column if not exists reason_note text not null default '';   -- ระยะที่ 11: รายละเอียดเมื่อเลือกเหตุผล "อื่นๆ"
 alter table public.prospects_trash add column if not exists remarks jsonb not null default '[]'::jsonb;   -- ระยะที่ 8: Remark ย้อนหลังของดีลที่ลบ
 create index if not exists prospects_trash_at_idx on public.prospects_trash (deleted_at desc);
 alter table public.prospects_trash enable row level security;
@@ -258,7 +279,7 @@ create or replace function public._pview(p public.prospects, u public.profiles) 
     'fcPrem', public._rnd(p.est_premium * public._effp(p.probability)),
     'fcComm', public._rnd(public._rnd(p.est_premium * p.comm_pct) * public._effp(p.probability)),
     'insurer', p.insurer, 'updatedBy', p.updated_by, 'updatedAt', public._fmt_ver(p.updated_at),
-    'nextAction', p.next_action, 'nextDate', coalesce(to_char(p.next_date, 'YYYY-MM-DD'), ''), 'reason', p.reason,
+    'nextAction', p.next_action, 'nextDate', coalesce(to_char(p.next_date, 'YYYY-MM-DD'), ''), 'reason', p.reason, 'reasonNote', p.reason_note,
     'history', coalesce((select jsonb_agg(jsonb_build_object('time', public._fmt_ts(h.at), 'user', h.usr, 'text', h.text) order by h.id desc)
                          from (select * from public.prospect_history h where h.prospect_id = p.id order by h.id desc limit 10) h), '[]'::jsonb),
     'tracked', public._tracked(p.probability),
@@ -330,7 +351,7 @@ end $$;
 create or replace function public._p_parse(b jsonb) returns public.prospects language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
   r public.prospects; ins text[]; v_company text := public._jstr(b, 'company'); v_month text := public._jstr(b, 'month');
-  v_prob numeric; v_est numeric; v_comm numeric; v_mem numeric; v_quot text[]; v_ins text := public._jstr(b, 'insurer'); v_reason text := public._jstr(b, 'reason');
+  v_prob numeric; v_est numeric; v_comm numeric; v_mem numeric; v_quot text[]; v_ins text := public._jstr(b, 'insurer'); v_reason text := public._jstr(b, 'reason'); v_note text := public._trim(public._jstr(b, 'reasonNote'));
   v_tel text := coalesce(public._jstr(b, 'tel'), ''); v_mob text := coalesce(public._jstr(b, 'mobile'), ''); v_eff date; v_next date;
   tel_re text := '^[0-9+().,#xต่อ\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000-]*$';
 begin
@@ -366,6 +387,10 @@ begin
   v_next := public._jdate(public._jstr(b, 'nextDate'), 'วันติดตามครั้งถัดไปไม่ถูกต้อง');
   if r.probability = 0 and coalesce(v_reason, '') <> all (public._p_lose_reasons()) then perform public._fail('PT400', 'เมื่อเลือก 0% (Lose) กรุณาเลือกเหตุผล'); end if;
   if r.probability < 0 and coalesce(v_reason, '') <> all (public._p_pause_reasons()) then perform public._fail('PT400', 'เมื่อเลือก Non-active กรุณาเลือกเหตุผลที่พักไว้'); end if;
+  if r.probability <= 0 and v_reason = 'อื่นๆ' then   -- ระยะที่ 11: "อื่นๆ" ต้องบอกว่าคืออะไร
+    if v_note = '' then perform public._fail('PT400', 'เลือกเหตุผล "อื่นๆ" ต้องระบุเหตุผลด้วยว่าคืออะไร'); end if;
+    if char_length(v_note) > 200 then perform public._fail('PT400', 'เหตุผลยาวเกินไป (ไม่เกิน 200 ตัวอักษร)'); end if;
+  end if;
 
   r.month := coalesce(v_month, ''); r.company := public._trim(v_company); r.products := b->>'products'; r.status := b->>'status';
   r.eff_date := v_eff; r.members := v_mem::int; r.est_premium := v_est; r.comm_pct := v_comm; r.insurer_quot := v_quot;
@@ -373,6 +398,7 @@ begin
   r.next_action := case when public._tracked(r.probability) then public._trim(public._jstr(b, 'nextAction')) else '' end;
   r.next_date := case when public._tracked(r.probability) then v_next else null end;
   r.reason := case when r.probability <= 0 then v_reason else null end;
+  r.reason_note := case when r.reason = 'อื่นๆ' then v_note else '' end;
   r.company_en := public._trim(public._jstr(b, 'companyEn')); r.address_th := public._trim(public._jstr(b, 'addressTh')); r.address_en := public._trim(public._jstr(b, 'addressEn'));
   r.business_type := public._trim(public._jstr(b, 'businessType')); r.contact_th := public._trim(public._jstr(b, 'contactTh')); r.contact_en := public._trim(public._jstr(b, 'contactEn'));
   r.tel := public._trim(v_tel); r.mobile := public._trim(v_mob); r.tax_id := public._trim(public._jstr(b, 'taxId'));
@@ -604,11 +630,11 @@ begin
     v_seq := nextval('public.prospect_seq'); v_id := 'P' || lpad(v_seq::text, greatest(4, length(v_seq::text)), '0');
   end loop;
   insert into public.prospects(id, seq, team, month, company, company_en, address_th, address_en, business_type, contact_th, contact_en, tel, mobile, tax_id,
-      products, status, sales, owner_id, eff_date, members, est_premium, comm_pct, insurer_quot, probability, remark, insurer, updated_by, updated_at, next_action, next_date, reason)
+      products, status, sales, owner_id, eff_date, members, est_premium, comm_pct, insurer_quot, probability, remark, insurer, updated_by, updated_at, next_action, next_date, reason, reason_note)
     values (v_id, v_seq, v_team, r.month, r.company, r.company_en, r.address_th, r.address_en, r.business_type, r.contact_th, r.contact_en, r.tel, r.mobile, r.tax_id,
-      r.products, r.status, v_sales, o.id, r.eff_date, r.members, r.est_premium, r.comm_pct, r.insurer_quot, r.probability, r.remark, r.insurer, u.name, now(), r.next_action, r.next_date, r.reason)
+      r.products, r.status, v_sales, o.id, r.eff_date, r.members, r.est_premium, r.comm_pct, r.insurer_quot, r.probability, r.remark, r.insurer, u.name, now(), r.next_action, r.next_date, r.reason, r.reason_note)
     returning * into r;
-  insert into public.prospect_history(prospect_id, usr, text) values (r.id, u.name, 'สร้างรายการ (' || public._ptext(r.probability) || ')');
+  insert into public.prospect_history(prospect_id, usr, text) values (r.id, u.name, 'สร้างรายการ (' || public._ptext(r.probability) || ')' || case when r.reason is not null then ' · เหตุผล: ' || public._reason_text(r.reason, r.reason_note) else '' end);
   if ack then insert into public.prospect_history(prospect_id, usr, text) values (r.id, u.name, d->>'hist'); end if;
   perform public._log_change(u.username, 'CREATE_PROSPECT', r.id, case when ack then 'OK_DUP_ACK' else 'OK' end,
                       case when ack then r.company || ' | ซ้ำกับ ' || (d->>'ids') else r.company end, null, public._psnap(r));
@@ -678,13 +704,13 @@ begin
     hi := hi || ('เปลี่ยนผู้รับผิดชอบ ' || old.sales || ' → ' || v_sales);
   end if;
   if old.next_date is distinct from r.next_date and r.next_date is not null then
-    hi := hi || ('ตั้งวันติดตาม ' || to_char(r.next_date, 'YYYY-MM-DD') || case when r.next_action <> '' then ' · ' || r.next_action else '' end);
+    hi := hi || ('ตั้งวันติดตาม ' || public._dmy(r.next_date) || case when r.next_action <> '' then ' · ' || r.next_action else '' end);
   end if;
-  if old.reason is distinct from r.reason and r.reason is not null then hi := hi || ('เหตุผล: ' || r.reason); end if;
+  if (old.reason is distinct from r.reason or old.reason_note <> r.reason_note) and r.reason is not null then hi := hi || ('เหตุผล: ' || public._reason_text(r.reason, r.reason_note)); end if;
   if ack then hi := hi || (d->>'hist'); ch := ch || ('dup-ack ' || (d->>'ack')); end if;
   update public.prospects set team = v_team, sales = v_sales, owner_id = v_owner, month = r.month, company = r.company, products = r.products, status = r.status,
       eff_date = r.eff_date, members = r.members, est_premium = r.est_premium, comm_pct = r.comm_pct, insurer_quot = r.insurer_quot, probability = r.probability,
-      remark = r.remark, insurer = r.insurer, updated_by = u.name, updated_at = now(), next_action = r.next_action, next_date = r.next_date, reason = r.reason,
+      remark = r.remark, insurer = r.insurer, updated_by = u.name, updated_at = now(), next_action = r.next_action, next_date = r.next_date, reason = r.reason, reason_note = r.reason_note,
       company_en = r.company_en, address_th = r.address_th, address_en = r.address_en, business_type = r.business_type, contact_th = r.contact_th,
       contact_en = r.contact_en, tel = r.tel, mobile = r.mobile, tax_id = r.tax_id
     where id = p_id returning * into r;
@@ -741,12 +767,12 @@ begin
         p.products, p.status, p.sales, coalesce(to_char(p.eff_date, 'YYYY-MM-DD'), ''), p.members::text, trim_scale(p.est_premium)::text, trim_scale(p.comm_pct)::text,
         trim_scale(p.est_premium * p.comm_pct)::text, array_to_string(p.insurer_quot, '/'),
         case when p.probability < 0 then 'Non-active' else trim_scale(p.probability)::text end, public._stage(p.probability), p.remark, p.next_action,
-        coalesce(to_char(p.next_date, 'YYYY-MM-DD'), ''), p.reason, trim_scale(p.est_premium * public._effp(p.probability))::text,
+        coalesce(to_char(p.next_date, 'YYYY-MM-DD'), ''), p.reason, p.reason_note, trim_scale(p.est_premium * public._effp(p.probability))::text,
         trim_scale(p.est_premium * p.comm_pct * public._effp(p.probability))::text, p.insurer]) with ordinality a(c, o)) || E'\r\n', '' order by p.seq), '')
     into n, body from public._p_filtered(u, coalesce(q, '{}'::jsonb)) p;
   perform public._log(u.username, 'EXPORT', 'prospect', 'OK', n || ' rows');
   return jsonb_build_object('filename', 'prospects.csv', 'csv', chr(65279)
-    || 'Team,Month,Company (TH),Company (Eng),Address (TH),Address (Eng),Business Type,Contact Person (TH),Contact Person (Eng),Tel,Mobile,Tax ID,Products,Status,Sales,Eff. Date,Member,EST Premium,Comm. %,EST Comm.,Insurer - Quotations,% Probability,Stage,Remark / Action,Next Action,Next Date,Reason,FC Prem,FC Comm.,Insurer'
+    || 'Team,Month,Company (TH),Company (Eng),Address (TH),Address (Eng),Business Type,Contact Person (TH),Contact Person (Eng),Tel,Mobile,Tax ID,Products,Status,Sales,Eff. Date,Member,EST Premium,Comm. %,EST Comm.,Insurer - Quotations,% Probability,Stage,Remark / Action,Next Action,Next Date,Reason,Reason Detail,FC Prem,FC Comm.,Insurer'
     || E'\r\n' || body);
 end $$;
 
@@ -789,11 +815,11 @@ begin
   perform set_config('sf.no_remark', '1', true);
   insert into public.prospects(id, seq, team, month, company, company_en, address_th, address_en, business_type, contact_th, contact_en, tel, mobile, tax_id,
       products, status, sales, owner_id, eff_date, members, est_premium, comm_pct, insurer_quot, probability, remark, insurer, updated_by, updated_at,
-      next_action, next_date, reason, batch, created_at)
+      next_action, next_date, reason, reason_note, batch, created_at)
     select j.id, j.seq, j.team, j.month, j.company, j.company_en, j.address_th, j.address_en, j.business_type, j.contact_th, j.contact_en, j.tel, j.mobile, j.tax_id,
       j.products, j.status, j.sales, case when exists (select 1 from public.profiles z where z.id = j.owner_id and z.deleted_at is null) then j.owner_id end,
       j.eff_date, j.members, j.est_premium, j.comm_pct, j.insurer_quot, j.probability, j.remark, j.insurer, u.name, now(),
-      j.next_action, j.next_date, j.reason, null, j.created_at
+      j.next_action, j.next_date, j.reason, coalesce(j.reason_note, ''), null, j.created_at
     from jsonb_populate_record(null::public.prospects, x.row - 'co_norm' - 'en_norm' - 'tax_digits') j
     returning * into r;
   perform set_config('sf.no_remark', '', true);
@@ -803,7 +829,7 @@ begin
   insert into public.prospect_history(id, prospect_id, at, usr, text)
     select h.id, r.id, h.at, h.usr, h.text from jsonb_to_recordset(x.history) h(id bigint, at timestamptz, usr text, text text)
     where not exists (select 1 from public.prospect_history z where z.id = h.id);
-  insert into public.prospect_history(prospect_id, usr, text) values (r.id, u.name, 'กู้คืนรายการที่ถูกลบ (ลบเมื่อ ' || public._fmt_ts(x.deleted_at) || ')');
+  insert into public.prospect_history(prospect_id, usr, text) values (r.id, u.name, 'กู้คืนรายการที่ถูกลบ (ลบเมื่อ ' || public._dmy_ts(x.deleted_at) || ')');
   delete from public.prospects_trash where id = x.id;
   perform public._log_change(u.username, 'RESTORE_PROSPECT', r.id, 'OK', r.company, null, public._psnap(r));
   return public._pview(r, u);

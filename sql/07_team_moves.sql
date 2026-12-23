@@ -158,7 +158,7 @@ begin
       update public.team_moves set status = 'failed: ' || err where id = mv.id;
       perform public._log('system', 'TEAM_MOVE_APPLY', public._uname_of(mv.user_id), 'FAILED', err);
     else
-      perform public._log('system', 'TEAM_MOVE_APPLY', public._uname_of(mv.user_id), 'OK', mv.from_team || '->' || mv.to_team || ' eff ' || mv.eff);
+      perform public._log('system', 'TEAM_MOVE_APPLY', public._uname_of(mv.user_id), 'OK', mv.from_team || '->' || mv.to_team || ' มีผล ' || public._my(mv.eff));
     end if;
   end loop;
 end $$;
@@ -254,7 +254,7 @@ begin
   if not public._reason_ok(v_reason) then perform public._fail('PT400', 'ต้องระบุเหตุผล (2–200 ตัวอักษร)'); end if;
   select * into oh from public.member_history where kind = 'member' and user_id = m.id and to_ym is null order by id limit 1;
   if found and v_eff <= (oh.from_ym collate "C") and oh.from_ym <> '2000-01' then
-    perform public._fail('PT400', 'เดือนที่มีผลต้องหลังเดือนที่เริ่มอยู่ทีมปัจจุบัน (' || oh.from_ym || ')');
+    perform public._fail('PT400', 'เดือนที่มีผลต้องหลังเดือนที่เริ่มอยู่ทีมปัจจุบัน (' || public._my(oh.from_ym) || ')');
   end if;
   if exists (select 1 from public.team_moves where user_id = m.id and status = 'pending') then
     perform public._fail('PT409', 'มีการย้ายล่วงหน้าที่ยังไม่ถึงเวลาของคนนี้อยู่แล้ว — ยกเลิกก่อน');
@@ -278,7 +278,7 @@ begin
   end if;
   fut := v_eff > (public._cur_ym() collate "C");
   summary := case when late > 0 then '[ยอดจริง ' || late || ' รายการตั้งแต่เดือนที่มีผลจะนับให้ทีมใหม่ · ก่อนหน้านั้นยังเป็นของ ' || m.team || '] ' else '' end
-    || 'ย้าย ' || m.name || ' จาก ' || m.team || ' → ' || t.name || ' มีผล ' || v_eff
+    || 'ย้าย ' || m.name || ' จาก ' || m.team || ' → ' || t.name || ' มีผล ' || public._my(v_eff)
     || case when n_open > 0 then ' · ดีลเปิด ' || n_open || ' รายการ → ' || case when v_mode = 'follow' then 'ย้ายตามคน' else 'โอนให้ ' || dt.name end
             else ' · ไม่มีดีลเปิด' end
     || case when fut then ' (ตั้งล่วงหน้า ระบบใช้จริงเมื่อถึงเดือนนั้น)' else '' end;
@@ -305,7 +305,7 @@ begin
   if not found then perform public._fail('PT404', 'ไม่พบรายการ'); end if;
   if mv.status <> 'pending' then perform public._fail('PT409', 'ยกเลิกได้เฉพาะรายการที่ยังไม่มีผล'); end if;
   update public.team_moves set status = 'cancelled' where id = mv.id;
-  perform public._log(u.username, 'TEAM_MOVE_CANCEL', public._uname_of(mv.user_id), 'OK', mv.from_team || '->' || mv.to_team || ' eff ' || mv.eff);
+  perform public._log(u.username, 'TEAM_MOVE_CANCEL', public._uname_of(mv.user_id), 'OK', mv.from_team || '->' || mv.to_team || ' มีผล ' || public._my(mv.eff));
   return jsonb_build_object('ok', true);
 end $$;
 
@@ -338,11 +338,11 @@ begin
   if nm.role = 'M' and not has_old then perform public._fail('PT400', nm.name || ' เป็น M ของทีมนี้อยู่แล้ว'); end if;
   select * into oh from public.member_history where kind = 'member' and user_id = nm.id and to_ym is null order by id limit 1;
   if found and v_eff <= (oh.from_ym collate "C") and oh.from_ym <> '2000-01' then
-    perform public._fail('PT400', 'เดือนที่มีผลต้องหลังเดือนที่ ' || nm.name || ' เข้าทีม (' || oh.from_ym || ')');
+    perform public._fail('PT400', 'เดือนที่มีผลต้องหลังเดือนที่ ' || nm.name || ' เข้าทีม (' || public._my(oh.from_ym) || ')');
   end if;
   select * into oh from public.member_history where kind = 'manager' and team = t.name and to_ym is null order by id limit 1;
   if found and v_eff <= (oh.from_ym collate "C") and oh.from_ym <> '2000-01' then
-    perform public._fail('PT400', 'เดือนที่มีผลต้องหลังเดือนที่ M คนเดิมเริ่ม (' || oh.from_ym || ')');
+    perform public._fail('PT400', 'เดือนที่มีผลต้องหลังเดือนที่ M คนเดิมเริ่ม (' || public._my(oh.from_ym) || ')');
   end if;
   -- ปรับประวัติก่อน (ด้วยเดือนที่มีผล) แล้วจึงแก้ profiles: trigger ประวัติจะไม่ทำอะไรเพิ่มเพราะประวัติตรงแล้ว
   if has_old then
@@ -354,7 +354,7 @@ begin
     modules = case when 'budget' = any(modules) then modules else array_append(modules, 'budget') end
     where id = nm.id;
   perform public._log(u.username, 'TEAM_MANAGER', t.name, 'OK',
-    'M ' || case when has_old then om.name else '(ไม่มี)' end || ' -> ' || nm.name || ' มีผล ' || v_eff
+    'M ' || case when has_old then om.name else '(ไม่มี)' end || ' -> ' || nm.name || ' มีผล ' || public._my(v_eff)
     || case when has_old then ' (' || om.name || ' เป็น AM ของทีม)' else '' end || '; เหตุผล: ' || v_reason);
   return jsonb_build_object('ok', true, 'manager', nm.name, 'previous', case when has_old then om.name end);
 end $$;

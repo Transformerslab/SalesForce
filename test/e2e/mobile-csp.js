@@ -73,7 +73,7 @@ async function visitAll(page, tag, dev) {
     const [dl] = await Promise.all([s.page.waitForEvent('download', { timeout: 15000 }), s.page.click('#bkDl')]);
     const f = SHOT + '/backup-test.json'; await dl.saveAs(f);
     const j = JSON.parse(fs.readFileSync(f, 'utf8'));
-    ok(/^salesforce-backup-\d{8}-\d{4}\.json$/.test(dl.suggestedFilename()), 'สำรองข้อมูล: ดาวน์โหลดไฟล์ ' + dl.suggestedFilename());
+    ok(/^salesforce-backup-\d\d-\d\d-\d{4}-\d{4}\.json$/.test(dl.suggestedFilename()), 'สำรองข้อมูล: ดาวน์โหลดไฟล์ ' + dl.suggestedFilename());
     ok(j.format === 'salesforce-backup' && j.tables.prospects.length === j.rows.prospects && j.rows.prospects > 0 && j.tables.profiles.length > 0, `สำรองข้อมูล: ไฟล์มีข้อมูล (ดีล ${j.rows.prospects}, ผู้ใช้ ${j.rows.profiles})`);
     ok(!JSON.stringify(j).includes('encrypted_password'), 'สำรองข้อมูล: ไม่มีรหัสผ่าน');
     await wait(500);

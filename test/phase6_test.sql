@@ -22,7 +22,7 @@ begin
   x := public.api_admin_backup();
   reset role;
   d := x->'data';
-  perform t.ok(x->>'filename' ~ '^salesforce-backup-\d{8}-\d{4}\.json$', 'สำรองข้อมูล: ชื่อไฟล์มีวันเวลา');
+  perform t.ok(x->>'filename' ~ '^salesforce-backup-\d\d-\d\d-\d{4}-\d{4}\.json$', 'สำรองข้อมูล: ชื่อไฟล์มีวันเวลา');
   perform t.ok(d->>'format' = 'salesforce-backup' and d->>'version' = '1' and d->>'createdBy' = 'p6ceo', 'สำรองข้อมูล: หัวไฟล์');
   perform t.ok((select array_agg(k order by k) from jsonb_object_keys(d->'tables') k)
                = (select array_agg(c.relname::text order by c.relname::text) from pg_class c join pg_namespace s on s.oid = c.relnamespace where s.nspname = 'public' and c.relkind = 'r'),

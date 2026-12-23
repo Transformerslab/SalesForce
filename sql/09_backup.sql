@@ -45,7 +45,7 @@ begin
   select sum(jsonb_array_length(value))::int into n from jsonb_each(d);
   perform public._log(u.username, 'BACKUP', '-', 'OK', n || ' แถว');
   return jsonb_build_object(
-    'filename', 'salesforce-backup-' || to_char(now() at time zone 'Asia/Bangkok', 'YYYYMMDD-HH24MI') || '.json',
+    'filename', 'salesforce-backup-' || to_char(now() at time zone 'Asia/Bangkok', 'DD-MM-YYYY-HH24MI') || '.json',
     'data', jsonb_build_object('format', 'salesforce-backup', 'version', 1, 'createdAt', to_char(now() at time zone 'Asia/Bangkok', 'YYYY-MM-DD HH24:MI:SS'),
                                'createdBy', u.username, 'rows', (select jsonb_object_agg(key, jsonb_array_length(value)) from jsonb_each(d)), 'tables', d));
 end $$;

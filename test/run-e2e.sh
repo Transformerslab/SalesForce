@@ -5,7 +5,7 @@
 # ภาพหน้าจอและผลละเอียดอยู่ที่ $SF_TEST_DIR/e2e/<ชุด>/ (ค่าเริ่มต้น /tmp/sf-test)
 # เพิ่มชุดใหม่: เขียน test/e2e/<ชื่อ>.js แล้วเพิ่มใน SUITES เป็น <ชื่อ>:<รัน phase1..N_test.sql เป็นข้อมูลตั้งต้น> (มีข้อมูลเพิ่มให้ใส่ <ชื่อ>.seed.sql)
 set -u
-SUITES="lists:9 mobile-csp:6 positions:8 export-access:10 prospect:2 budget:3 team-moves:4 import:5 trash-audit:7 export-xlsx:3"
+SUITES="lists:9 mobile-csp:6 positions:8 export-access:10 prospect:2 budget:3 team-moves:4 import:5 trash-audit:7 export-xlsx:3 dates-reasons:11"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 export W="${SF_TEST_DIR:-${TMPDIR:-/tmp}/sf-test}" root PATH="${PG_BIN:-/usr/lib/postgresql/16/bin}:$PATH" PGCLIENTENCODING=UTF8
 export KEY="test-secret-test-secret-test-secret-1234"   # กุญแจปลอมสำหรับเครื่องทดสอบเท่านั้น

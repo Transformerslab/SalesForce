@@ -38,6 +38,9 @@
 8. ~~**ตำแหน่งใหม่ + Type + สิทธิ์ดูรายทีม + Remark ย้อนหลัง + ลบผู้ใช้**~~ **ทำแล้ว** (`sql/10_delete_user.sql` และแก้ใน `sql/01..09`, `web/app.js`, `test/phase8_test.sql`) ตามคำขอของผู้ใช้ ดู README หัวข้อ "ตำแหน่งและสิทธิ์"
 9. ~~**ข้อมูลตัวเลือกที่ Admin จัดการเอง**~~ **ทำแล้ว** (`sql/11_master.sql`, `sql/92_seed_master.sql` และแก้ใน `sql/01..09`, `web/app.js`, `test/phase9_test.sql`) ดู README หัวข้อ "ข้อมูลตัวเลือก"
 10. ~~**สิทธิ์ Export รายคน**~~ **ทำแล้ว** (`sql/12_export.sql`, `profiles.can_export`, `test/phase10_test.sql`) ดู README หัวข้อ "สิทธิ์ Export" · ปุ่ม Export ใหม่ทุกปุ่มต้องตรวจ `_can_export(u)` ในฐานข้อมูล ไม่ใช่แค่ซ่อนปุ่ม
+11. ~~**History Remark + เหตุผล "อื่นๆ" + DD/MM/YYYY + เรียงบริษัทประกัน**~~ **ทำแล้ว** (แก้ใน `sql/05, 07, 08, 09, 11`, `web/app.js`, `test/phase11_test.sql`, `test/e2e/dates-reasons.js`) ดู README หัวข้อ "วันที่และเหตุผล"
+    - **วันที่:** API ส่ง `YYYY-MM-DD` เสมอ หน้าเว็บจัดรูปแบบตอนแสดงด้วย `dmy()` / `dmyt()` / `my()` ห้ามแสดงค่าดิบ และห้ามใช้ `<input type="date">` หรือ `type="month"` ตรงๆ (เบราว์เซอร์แสดงตามภาษาเครื่อง) ให้ใช้ `dateBox()` + `wireDates()` และ `monthOpts()` · ข้อความที่ SQL เขียนให้คนอ่านใช้ `_dmy` / `_dmy_ts` / `_my` · `_fmt_ver` เป็นเลขเวอร์ชันกันแก้ชนกัน ห้ามเปลี่ยนรูปแบบ
+    - **บริษัทประกัน:** ทุกจุดที่เพิ่มแถวใน `insurers` ต้องเรียก `_ins_resort()` ต่อท้าย
 
 ทุกระยะทำครบและใช้งานบน Supabase จริงแล้ว งานถัดไปมาจากคำขอของผู้ใช้
 

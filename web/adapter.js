@@ -157,6 +157,7 @@
     ['POST', /^\/api\/admin\/master$/, (m, b) => rpc('api_admin_master_add', { b: b || {} })],
     ['PUT', /^\/api\/admin\/master$/, (m, b) => rpc('api_admin_master_update', { b: b || {} })],
     ['PUT', /^\/api\/admin\/master\/order$/, (m, b) => rpc('api_admin_master_order', { b: b || {} })],
+    ['PUT', /^\/api\/admin\/master\/insurer-sort$/, (m, b) => rpc('api_admin_insurer_sort', { b: b || {} })],
     ['DELETE', /^\/api\/admin\/master$/, (m, b) => rpc('api_admin_master_delete', { b: b || {} })],
     ['PUT', /^\/api\/admin\/ui-config$/, (m, b) => rpc('api_admin_set_ui_config', { b: b || {} })],
     ['GET', /^\/api\/admin\/users$/, () => rpc('api_admin_users')],

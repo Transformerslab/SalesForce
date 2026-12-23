@@ -48,7 +48,7 @@ begin
   u := public._me();
   g := public._m_gate(u, '', ''); if g is not null then return g; end if;
   return jsonb_build_object('lists', (select jsonb_object_agg(k, public._m_view(k)) from unnest(array['division', 'bgt_product', 'p_product', 'type', 'position', 'insurer']) k),
-    'bases', jsonb_build_array('VP', 'AVP', 'M', 'AM', 'Sale Rep.'));
+    'bases', jsonb_build_array('VP', 'AVP', 'M', 'AM', 'Sale Rep.'), 'insurerSort', public._ins_mode());
 end $$;
 
 -- b: {kind, name, base?}
@@ -72,7 +72,7 @@ begin
     if bs is null or bs <> all (array['VP', 'AVP', 'M', 'AM', 'Sale Rep.']) then perform public._fail('PT400', 'กรุณาเลือกว่าตำแหน่งใหม่ใช้สิทธิ์เหมือนตำแหน่งใด'); end if;
   end if;
   select coalesce(max(x.ord), 0) + 1 into o from public._m_items(k) x;
-  if k = 'insurer' then insert into public.insurers(name, ord) values (nm, o);
+  if k = 'insurer' then insert into public.insurers(name, ord) values (nm, o); perform public._ins_resort();
   else insert into public.master_items(kind, name, base, ord) values (k, nm, bs, o); end if;
   perform public._log(u.username, 'MASTER_ADD', k || ':' || nm, 'OK', case when bs is not null then 'ใช้สิทธิ์เหมือน ' || bs else '' end);
   return jsonb_build_object('ok', true, 'items', public._m_view(k));
@@ -100,7 +100,7 @@ begin
   return jsonb_build_object('ok', true, 'items', public._m_view(k));
 end $$;
 
--- เรียงลำดับ b: {kind, names: [ทุกชื่อตามลำดับใหม่]}
+-- เรียงลำดับ b: {kind, names: [ทุกชื่อตามลำดับใหม่]} -- จัดลำดับบริษัทประกันเอง = เลิกเรียงอัตโนมัติ
 create or replace function public.api_admin_master_order(b jsonb) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
 declare u public.profiles; g jsonb; k text; ns text[]; cur text[];
 begin
@@ -115,11 +115,29 @@ begin
     perform public._fail('PT409', 'รายการเปลี่ยนไปแล้ว กรุณารีเฟรชแล้วเรียงใหม่');
   end if;
   if ns <> cur then
-    if k = 'insurer' then update public.insurers i set ord = a.o from unnest(ns) with ordinality a(x, o) where i.name = a.x;
+    if k = 'insurer' then
+      insert into public.ui_config(key, value) values ('insurer_sort', '"manual"') on conflict (key) do update set value = excluded.value;
+      update public.insurers i set ord = a.o from unnest(ns) with ordinality a(x, o) where i.name = a.x;
     else update public.master_items m set ord = a.o from unnest(ns) with ordinality a(x, o) where m.kind = k and m.name = a.x; end if;
     perform public._log(u.username, 'MASTER_ORDER', k, 'OK', array_to_string(ns, ', '));
   end if;
   return jsonb_build_object('ok', true, 'items', public._m_view(k));
+end $$;
+
+-- ระยะที่ 11: วิธีเรียงบริษัทประกัน b: {mode: "alpha" | "manual"}
+create or replace function public.api_admin_insurer_sort(b jsonb) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare u public.profiles; g jsonb; md text := b->>'mode';
+begin
+  u := public._me();
+  g := public._m_gate(u, 'MASTER_ORDER', 'insurer'); if g is not null then return g; end if;
+  if md is null or md not in ('alpha', 'manual') then perform public._fail('PT400', 'วิธีเรียงไม่ถูกต้อง'); end if;
+  perform pg_advisory_xact_lock(7261009);
+  if public._ins_mode() <> md then
+    insert into public.ui_config(key, value) values ('insurer_sort', to_jsonb(md)) on conflict (key) do update set value = excluded.value;
+    perform public._ins_resort();
+    perform public._log(u.username, 'MASTER_ORDER', 'insurer', 'OK', case when md = 'alpha' then 'เรียงตามตัวอักษรอัตโนมัติ' else 'จัดลำดับเอง' end);
+  end if;
+  return jsonb_build_object('ok', true, 'mode', md, 'items', public._m_view('insurer'));
 end $$;
 
 -- ลบ (เฉพาะที่ไม่มีข้อมูลใช้อยู่) b: {kind, name}

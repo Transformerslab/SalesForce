@@ -46,7 +46,7 @@ const dl = async (page, btn, name) => { const [d] = await Promise.all([page.wait
     await page.selectOption('#probSel', '0.75');
     await page.click('#save'); await wait(1500);
     ok(!(await page.locator('#fm').count()), 'Prospect: บันทึกดีลทดสอบได้');
-    ok(/^prospects-\d{8}\.xlsx$/.test(await dl(page, '#exp', 'prospects')), 'Prospect: ได้ไฟล์ .xlsx');
+    ok(/^prospects-\d\d-\d\d-\d{4}\.xlsx$/.test(await dl(page, '#exp', 'prospects')), 'Prospect: ได้ไฟล์ .xlsx');
     // ตัวนำเข้าของระบบเองอ่านไฟล์นี้กลับได้
     const back = await page.evaluate(async b64 => { const u = Uint8Array.from(atob(b64), c => c.charCodeAt(0)); const w = await SFXlsx.open(u.buffer), sh = await SFXlsx.readSheet(w, w.sheets[0].path), hr = SFXlsx.guessHeaderRow(sh, 'prospect'); return { hr, map: SFXlsx.suggestMap(sh, hr, 'prospect'), rows: sh.rows.size }; }, require('fs').readFileSync(SHOT + '/prospects.xlsx').toString('base64'));
     ok(back.hr === 1 && back.rows > 2 && back.map.estPremium === 'R' && back.map.commPct === 'S', 'Prospect: เมนูนำเข้าอ่านไฟล์นี้กลับได้ ' + JSON.stringify(back.map));

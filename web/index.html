@@ -102,6 +102,10 @@ details.more{grid-column:1/-1;border:1px dashed #c5d0e4;border-radius:10px;paddi
 #adm .mkinds{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}#adm .mkinds button:not(.act){border:1px solid #cfd6e2;background:#fff;border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer}#adm .madd{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}#adm .madd input{width:240px;max-width:100%}#adm .madd select{max-width:100%}
 #adm button.danger{color:var(--bad);border:1px solid var(--bad);background:#fff;border-radius:4px;padding:3px 8px}
 .tgt td.lt,.tgt th.lt{white-space:normal!important;text-align:left!important;min-width:140px}
+.dt{display:flex;gap:6px}.dt>input{flex:1;min-width:0}.dt-b{position:relative;flex:0 0 40px;display:flex;align-items:center;justify-content:center;border:1px solid #c5d0e4;border-radius:7px;background:#f4f7fd;color:var(--pri)}.dt-b:hover{background:#e6edfb}.dt-b input[type=date]{position:absolute;inset:0;width:100%;height:100%;opacity:0;padding:0;cursor:pointer}
+.alertm{max-width:440px;margin-top:12vh}.modal.alertm h2{color:#b42318;font-size:19px}
+#adm .msort{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin-bottom:12px}#adm .msort select{max-width:100%}
+.rc-all{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}.rc-list{max-height:300px;overflow:auto}.rc-list .rc-i:first-child{border-top:0}
 .rcal{grid-column:1/-1;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
 .rc-w{display:flex;flex-wrap:wrap;gap:16px;margin-top:8px}.rc-c{flex:0 0 252px}.rc-b{flex:1 1 240px;min-width:0;max-height:270px;overflow:auto}
 .rc-n{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-weight:600}.rc-n button{min-width:36px}
@@ -138,7 +142,7 @@ details.more{grid-column:1/-1;border:1px dashed #c5d0e4;border-radius:10px;paddi
  .tklist{grid-template-columns:1fr}.frow{grid-template-columns:92px 1fr 70px}
  .topbar{padding:10px 14px}.topbar h2{font-size:22px}.sumcards{grid-template-columns:repeat(2,minmax(0,1fr))}.sumcards .card .v{font-size:20px}
  .duebar{overflow-x:auto;flex-wrap:nowrap;padding-bottom:4px}.chipb{white-space:nowrap}
- .modalbg{padding:0}.modal{border-radius:0;min-height:100vh;width:100%}
+ .modalbg{padding:0}.modal{border-radius:0;min-height:100vh;width:100%}.modal.alertm{min-height:0;border-radius:12px;width:calc(100% - 28px)}
  .mchart{height:160px}.ptabs button{flex:1;padding:9px 10px}
  .tbl{max-height:none}
  aside{grid-template-columns:minmax(0,1fr) auto}.me{max-width:52vw}.me .rl{white-space:normal;font-size:11px;line-height:1.3}.brand{min-width:0}.topbar .badge{white-space:normal}

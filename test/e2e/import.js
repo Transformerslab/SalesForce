@@ -54,7 +54,8 @@ const db = q => execFileSync('psql', [process.env.SF_DB_URL, '-tAc', q]).toStrin
   await next(page); await step(page, 3);
   ok(await page.inputValue('#iwHdr') === '3', 'ขั้น 3: เดาแถวหัวตาราง = 3');
   const pv = await page.textContent('#adm table');
-  ok(pv.includes('E2E Alpha Co') && pv.includes('46456'), 'ขั้น 3: ตัวอย่างข้อมูล (วันที่เป็นเลข Excel เหมือนระบบเดิม)');
+  ok(pv.includes('E2E Alpha Co'), 'ขั้น 3: ตัวอย่างข้อมูล');
+  { const t = await page.textContent('#adm'); ok(t.includes('10/03/2027') && t.includes('01/04/2027') && t.includes('150000') && !t.includes('46456'), 'ตัวอย่างข้อมูล: วันที่จาก Excel แสดง DD/MM/YYYY ตัวเลขอื่นไม่เปลี่ยน'); }
   await page.screenshot({ path: SHOT + '/i3-preview.png', fullPage: true });
   await next(page); await step(page, 4);
   ok(await page.inputValue('select[data-map="company"]') === 'C' && await page.inputValue('select[data-map="probability"]') === 'L' && await page.inputValue('select[data-map="insurerQuot"]') === 'K', 'ขั้น 4: แมปคอลัมน์อัตโนมัติ');

@@ -2,7 +2,7 @@
 create or replace function t.prof(un text) returns public.profiles language sql security definer as $$ select * from public.profiles where username = un $$;
 create or replace function t.rem_n(pid text) returns int language sql security definer as $$ select count(*)::int from public.prospect_remarks where prospect_id = pid $$;
 create or replace function t.body(co text, rm text, pr numeric default 0.5) returns jsonb language sql immutable as $$
-  select jsonb_build_object('company', co, 'products', 'Group EB', 'status', 'New Business', 'probability', pr, 'remark', rm, 'reason', case when pr <= 0 then 'อื่นๆ' end)
+  select jsonb_build_object('company', co, 'products', 'Group EB', 'status', 'New Business', 'probability', pr, 'remark', rm, 'reason', case when pr <= 0 then 'อื่นๆ' end, 'reasonNote', case when pr <= 0 then 'ทดสอบ' end)
 $$;
 
 do $$

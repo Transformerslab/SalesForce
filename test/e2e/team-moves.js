@@ -29,11 +29,11 @@ const ym = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '
     await wait(500);
     return { ctx, page, errs, bad, prompts };
   };
-  const now = new Date(); const cur = ym(now); const fut = (now.getFullYear() + 2) + '-05';
+  const my = m => m.slice(5) + '/' + m.slice(0, 4); const now = new Date(); const cur = ym(now); const fut = (now.getFullYear() + 2) + '-05';
 
   const { ctx, page, errs, bad, prompts } = await run({});
   const reload = async () => { await page.waitForSelector('#mvUser'); await wait(900); };
-  ok((await page.textContent('#adm')).includes('เดือนปัจจุบัน ' + cur), 'แสดงเดือนปัจจุบัน ' + cur);
+  ok((await page.textContent('#adm')).includes('เดือนปัจจุบัน ' + my(cur)), 'แสดงเดือนปัจจุบัน ' + cur);
   ok((await page.textContent('#adm')).includes('การย้ายล่วงหน้าที่ยังไม่มีผล (0)'), 'เริ่มต้นไม่มีการย้ายที่รอมีผล');
   await page.screenshot({ path: SHOT + '/t-teams.png', fullPage: true });
 
@@ -50,16 +50,16 @@ const ym = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '
   ok((await page.textContent('#mvDeals')).includes('มีดีลที่ยังเปิดอยู่ 1 รายการ'), 'ย้าย: แสดงตัวเลือกจัดการดีลเปิด');
   await page.check('[name=dm][value=follow]');
   await page.selectOption('#mvTeam', 'T4E');
-  await page.fill('#mvEff', fut);
+  await page.selectOption('#mvEff', fut);
   await page.fill('#mvReason', 'ปรับโครงสร้างทีม');
   await page.click('#mvPrev'); await wait(1000);
   const sum = await page.textContent('#mvOut');
-  ok(sum.includes('ย้าย P4 Sale A2 จาก T4A → T4E มีผล ' + fut) && sum.includes('ย้ายตามคน') && sum.includes('ตั้งล่วงหน้า'), 'ย้าย: ดูสรุปก่อนยืนยัน (' + sum + ')');
+  ok(sum.includes('ย้าย P4 Sale A2 จาก T4A → T4E มีผล ' + my(fut)) && sum.includes('ย้ายตามคน') && sum.includes('ตั้งล่วงหน้า'), 'ย้าย: ดูสรุปก่อนยืนยัน (' + sum + ')');
   ok(!(await page.isDisabled('#mvGo')), 'ย้าย: ปุ่มยืนยันเปิดหลังดูสรุป');
   await page.screenshot({ path: SHOT + '/t-move-preview.png', fullPage: true });
   await page.click('#mvGo'); await reload();
   let txt = await page.textContent('#adm');
-  ok(txt.includes('การย้ายล่วงหน้าที่ยังไม่มีผล (1)') && txt.includes(fut), 'ย้าย: รายการรอมีผลแสดงในตาราง');
+  ok(txt.includes('การย้ายล่วงหน้าที่ยังไม่มีผล (1)') && txt.includes(my(fut)), 'ย้าย: รายการรอมีผลแสดงในตาราง');
   await page.screenshot({ path: SHOT + '/t-move-pending.png', fullPage: true });
   await page.click('#adm [data-cancel]'); await reload();
   ok((await page.textContent('#adm')).includes('การย้ายล่วงหน้าที่ยังไม่มีผล (0)'), 'ยกเลิกการย้ายล่วงหน้าได้');
@@ -67,16 +67,16 @@ const ym = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '
   // ย้ายทันที (ไม่มีดีลเปิด)
   await page.selectOption('#mvUser', 'p4a4'); await wait(300);
   ok((await page.textContent('#mvDeals')).includes('ไม่มีดีลที่ยังเปิดอยู่'), 'ย้าย: ไม่มีดีลเปิดไม่ต้องเลือก');
-  await page.selectOption('#mvTeam', 'T4F'); await page.fill('#mvEff', cur); await page.fill('#mvReason', 'ย้ายด่วน');
+  await page.selectOption('#mvTeam', 'T4F'); await page.selectOption('#mvEff', cur); await page.fill('#mvReason', 'ย้ายด่วน');
   await page.click('#mvPrev'); await wait(1000);
   await page.click('#mvGo'); await reload();
   const rowF = await page.textContent('#adm tr[data-t="P4F"]');
   ok(rowF.includes('P4 Sale A4'), 'ย้ายทันที: P4 Sale A4 อยู่ในทีม T4F แล้ว');
   // ข้อผิดพลาดจากฐานข้อมูลแสดงบนหน้าจอ
   await page.selectOption('#mvUser', 'p4a4'); await wait(300);
-  await page.selectOption('#mvTeam', 'T4E'); await page.fill('#mvEff', cur); await page.fill('#mvReason', 'กลับ');
+  await page.selectOption('#mvTeam', 'T4E'); await page.selectOption('#mvEff', cur); await page.fill('#mvReason', 'กลับ');
   await page.click('#mvPrev'); await wait(1000);
-  ok((await page.textContent('#mvOut')).includes('เดือนที่มีผลต้องหลังเดือนที่เริ่มอยู่ทีมปัจจุบัน (' + cur + ')'), 'ย้าย: ข้อความข้อผิดพลาดแสดงบนหน้าจอ');
+  ok((await page.textContent('#mvOut')).includes('เดือนที่มีผลต้องหลังเดือนที่เริ่มอยู่ทีมปัจจุบัน (' + my(cur) + ')'), 'ย้าย: ข้อความข้อผิดพลาดแสดงบนหน้าจอ');
 
   // เปลี่ยน Manager
   await page.selectOption('#mgTeam', 'P4F'); await wait(200);

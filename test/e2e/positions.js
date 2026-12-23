@@ -97,7 +97,7 @@ const btab = async (page, t) => { await page.click(`#btabs [data-bt="${t}"]`); a
     for (let i = 0; i < 24 && !(await page.$('[data-rd="2026-03-05"]')); i++) await page.click('#rcal [data-rm="-1"]');
     ok(await page.$eval('[data-rd="2026-03-05"]', e => e.classList.contains('has')), nm + ': วันที่มี Remark ถูกทำเครื่องหมาย');
     await page.click('[data-rd="2026-03-05"]');
-    b = await page.textContent('#rcal .rc-b'); ok(b.includes('โทรครั้งที่ 1') && b.includes('5 มี.ค. 2026') && !b.includes('บันทึกจาก'), nm + ': เลือกวันที่ แสดงข้อความของวันนั้น');
+    b = await page.textContent('#rcal .rc-b'); ok(b.includes('โทรครั้งที่ 1') && b.includes('05/03/2026') && !b.includes('บันทึกจาก'), nm + ': เลือกวันที่ แสดงข้อความของวันนั้น');
     await (await page.$('#rcal')).scrollIntoViewIfNeeded(); await page.screenshot({ path: SHOT + '/remark-' + u + '.png' });
     await page.click('[data-rd="2026-03-06"]'); ok((await page.textContent('#rcal .rc-b')).includes('ไม่มี Remark'), nm + ': วันที่ไม่มีข้อความ แจ้งว่าไม่มี');
     await page.click('[data-rclear]'); ok((await page.textContent('#rcal .rc-b')).includes('Remark ล่าสุด'), nm + ': กลับไปดูล่าสุดได้');

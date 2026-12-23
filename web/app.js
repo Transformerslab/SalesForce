@@ -6,6 +6,41 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const num = n => Number(n||0).toLocaleString('en-US',{maximumFractionDigits:0});
 const num2 = n => Number(n||0).toLocaleString('en-US',{maximumFractionDigits:2});
 const thb = n => '฿'+num(n);
+// ---------- วันที่ (ระยะที่ 11): ทุกหน้าจอแสดง DD/MM/YYYY (ค.ศ.) ส่วนค่าที่รับส่งกับฐานข้อมูลยังเป็น YYYY-MM-DD ----------
+const dmy=s=>String(s??'').replace(/^(\d{4})-(\d\d)-(\d\d)/,'$3/$2/$1');            // 'YYYY-MM-DD[ เวลา]' -> 'DD/MM/YYYY[ เวลา]'
+const dmyt=s=>dmy(String(s??'').slice(0,16));                                      // ถึงนาที
+const my=s=>String(s??'').replace(/^(\d{4})-(\d\d)$/,'$2/$1');                      // 'YYYY-MM' -> 'MM/YYYY'
+// ประวัติที่บันทึกไว้ก่อนเปลี่ยนรูปแบบ (แก้เฉพาะวันที่ที่ระบบเขียน ไม่แตะข้อความที่คนพิมพ์)
+const dmyHist=t=>String(t??'').replace(/(^ตั้งวันติดตาม |^กู้คืนรายการที่ถูกลบ \(ลบเมื่อ )(\d{4})-(\d\d)-(\d\d)/,'$1$4/$3/$2');
+// อ่านวันที่ที่พิมพ์ (วัน/เดือน/ปี; ปี พ.ศ. แปลงเป็น ค.ศ. ให้) คืน 'YYYY-MM-DD', '' = ว่าง, null = ไม่ถูกต้อง
+function parseDmy(t){
+  t=String(t).trim(); if(!t) return '';
+  const m=/^(\d{1,2})[\/.\- ](\d{1,2})[\/.\- ](\d{4})$/.exec(t)||/^(\d\d)(\d\d)(\d{4})$/.exec(t); if(!m) return null;
+  let d=+m[1], mo=+m[2], y=+m[3]; if(y>2400&&y<2700) y-=543;
+  const x=new Date(Date.UTC(y,mo-1,d)); if(y<1990||y>2100||x.getUTCMonth()!==mo-1||x.getUTCDate()!==d) return null;
+  return x.toISOString().slice(0,10);
+}
+// ช่องวันที่: พิมพ์ DD/MM/YYYY หรือกดปุ่มปฏิทิน (ช่องของเบราว์เซอร์แสดงรูปแบบตามภาษาเครื่อง จึงใช้เป็นตัวเลือกวันเท่านั้น)
+const dateBox=(name,iso,label)=>`<span class="dt"><input type="text" data-dt="${name}" inputmode="numeric" maxlength="10" placeholder="DD/MM/YYYY" autocomplete="off" value="${esc(dmy(iso))}" aria-label="${esc(label)} (วัน/เดือน/ปี)"><span class="dt-b"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M4 6h16v14H4zM4 10h16M8 3v5M16 3v5"/></svg><input type="date" name="${name}" value="${esc(iso)}" min="1990-01-01" max="2100-12-31" tabindex="-1" aria-label="เลือก${esc(label)}จากปฏิทิน"></span></span>`;
+function setDate(fm,name,iso){ const t=fm.querySelector(`[data-dt="${name}"]`); fm.elements[name].value=iso; t.value=dmy(iso); t.setCustomValidity('') }
+function wireDates(fm,onPick){
+  fm.querySelectorAll('[data-dt]').forEach(t=>{ const name=t.dataset.dt, d=fm.elements[name];
+    const read=()=>{ const v=parseDmy(t.value); d.value=v||''; t.setCustomValidity(v===null?'กรุณากรอกวันที่เป็น DD/MM/YYYY เช่น 31/12/2026':''); return v };
+    t.oninput=e=>{ if(e.inputType&&e.inputType.startsWith('insert')&&t.selectionStart===t.value.length){ const n=t.value.replace(/\D/g,''); if(/^\d{2}$|^\d\d\/\d{2}$/.test(t.value)&&n.length<8) t.value+='/' } read() };
+    t.onchange=()=>{ const v=read(); if(v){t.value=dmy(v); onPick&&onPick(name,v)} };
+    d.onclick=()=>{ try{d.showPicker()}catch{} };
+    d.onchange=()=>{ t.value=dmy(d.value); t.setCustomValidity(''); if(d.value) onPick&&onPick(name,d.value) } });
+}
+const ymShift=(ym,n)=>{const k=+ym.slice(0,4)*12+ +ym.slice(5,7)-1+n; return Math.floor(k/12)+'-'+String(k%12+1).padStart(2,'0')};
+// เลือกเดือนแบบ MM/YYYY ตั้งแต่ from ถึง to เดือนนับจากเดือนปัจจุบัน
+const monthOpts=(cur,from,to)=>Array.from({length:to-from+1},(_,i)=>ymShift(cur,from+i)).map(m=>`<option value="${m}" ${m===cur?'selected':''}>${my(m)}</option>`).join('');
+// กล่องแจ้งเตือนกลางจอ ปิดแล้วพากลับไปที่ช่องที่ต้องแก้
+function alertBox(title,text,back){
+  const host=document.createElement('div'); host.className='modalbg'; host.id='alertBg'; host.style.zIndex=3000; host.setAttribute('role','alertdialog'); host.setAttribute('aria-modal','true'); host.setAttribute('aria-labelledby','alertT');
+  host.innerHTML=`<div class="modal alertm"><h2 id="alertT">⚠ ${esc(title)}</h2><p>${esc(text)}</p><div class="row-end"><button type="button" class="act" id="alertOk">ตกลง</button></div></div>`;
+  document.body.appendChild(host); const done=()=>{host.remove(); if(back) back.focus()};
+  $('#alertOk').onclick=done; host.onkeydown=e=>{if(e.key==='Escape') done(); if(e.key==='Tab') e.preventDefault()}; $('#alertOk').focus();
+}
 const H = {'X-Requested-With':'salesforce','Content-Type':'application/json'};
 async function api(path,method='GET',body){
   const r = await fetch(path,{method,headers:H,body:body?JSON.stringify(body):undefined});
@@ -136,8 +171,8 @@ const opt=(arr,cur,all='All')=>`<option value="All">${all}</option>`+arr.map(v=>
 let pTab=null, DT='All';
 const refreshView=()=>({today:renderToday,dash:renderDash,list:loadP})[pTab]();
 // ชนิดคอลัมน์ของไฟล์ Export Prospect (คอลัมน์ที่ไม่ระบุ = Text รวมเบอร์โทร/เลขผู้เสียภาษี เพื่อไม่ให้เลข 0 นำหน้าหาย)
-const P_XCOLS={'Month':{t:'plain'},'Company (TH)':{t:'text',w:34},'Company (Eng)':{t:'text',w:30},'Address (TH)':{t:'text',w:30},'Address (Eng)':{t:'text',w:30},'Eff. Date':{t:'date'},'Member':{t:'int'},'EST Premium':{t:'money'},'Comm. %':{t:'pct'},'EST Comm.':{t:'money'},'Insurer - Quotations':{t:'text',w:22},'% Probability':{t:'pct0',w:14},'Stage':{t:'text',w:20},'Remark / Action':{t:'text',w:40},'Next Action':{t:'text',w:28},'Next Date':{t:'date'},'FC Prem':{t:'money'},'FC Comm.':{t:'money'}};
-const xname=n=>{const d=new Date(),z=v=>String(v).padStart(2,'0'); return `${n}-${d.getFullYear()}${z(d.getMonth()+1)}${z(d.getDate())}.xlsx`};
+const P_XCOLS={'Month':{t:'plain'},'Company (TH)':{t:'text',w:34},'Company (Eng)':{t:'text',w:30},'Address (TH)':{t:'text',w:30},'Address (Eng)':{t:'text',w:30},'Eff. Date':{t:'date'},'Member':{t:'int'},'EST Premium':{t:'money'},'Comm. %':{t:'pct'},'EST Comm.':{t:'money'},'Insurer - Quotations':{t:'text',w:22},'% Probability':{t:'pct0',w:14},'Stage':{t:'text',w:20},'Remark / Action':{t:'text',w:40},'Next Action':{t:'text',w:28},'Next Date':{t:'date'},'Reason':{t:'text',w:26},'Reason Detail':{t:'text',w:34},'FC Prem':{t:'money'},'FC Comm.':{t:'money'}};
+const xname=n=>{const d=new Date(),z=v=>String(v).padStart(2,'0'); return `${n}-${z(d.getDate())}-${z(d.getMonth()+1)}-${d.getFullYear()}.xlsx`};
 async function renderProspect(){
   const r=await api('/api/prospects/meta'); if(r.status!==200){$('#page').innerHTML=`<div class="box err">${esc(r.data?.error||'เปิดไม่ได้')}</div>`;return}
   PM=r.data; page=1;
@@ -149,7 +184,7 @@ async function renderProspect(){
   ({today:renderToday,dash:renderDash,list:renderProspectList})[pTab]();
 }
 const dueBadge=(p)=>{ if(!p.nextDate) return p.probability>0?'<span class="due none">ยังไม่ตั้งวัน</span>':''; const diff=Math.round((new Date(p.nextDate)-new Date(TODAY))/864e5);
-  return (diff<0?`<span class="due over">เลยกำหนด ${-diff} วัน</span>`:diff===0?'<span class="due today">วันนี้</span>':`<span class="due soon${diff<=7?' wk':''}">อีก ${diff} วัน</span>`)+` <span class="hint">${esc(p.nextDate)}</span>`};
+  return (diff<0?`<span class="due over">เลยกำหนด ${-diff} วัน</span>`:diff===0?'<span class="due today">วันนี้</span>':`<span class="due soon${diff<=7?' wk':''}">อีก ${diff} วัน</span>`)+` <span class="hint">${esc(dmy(p.nextDate))}</span>`};
 const scopeText=()=>me.role==='Admin'||me.seesAll?'ทุกทีม':isExec(me.role)?`ทีมที่ได้รับสิทธิ์${PM&&PM.teams?' ('+PM.teams.join(', ')+')':''}`:me.role==='M'?`ทีม ${me.team}`:`เฉพาะของ ${me.name}`;
 // ---------- งานวันนี้ ----------
 async function renderToday(){
@@ -159,7 +194,7 @@ async function renderToday(){
   const all=[...d.groups.overdue,...d.groups.today,...d.groups.week]; window._items=Object.fromEntries(all.map(p=>[p.id,p]));
   const who=isSales(me.role)?'ของฉัน':me.role==='M'?'ของทีม '+me.team:isExec(me.role)&&!me.seesAll?'ของทีมที่ได้รับสิทธิ์':'ของทุกทีม';
   const card=(p,cls)=>`<div class="tk ${cls}"><div class="tk-h"><b>${esc(p.company)}</b><span class="tag ${stageCls(p.probability)}">${esc(p.probability<0?'Non-active':Math.round(p.probability*100)+'%')}</span></div>
-    <div class="tk-m">${!isSales(me.role)?esc(p.sales)+' · ':''}${esc(p.products)} · ${esc(p.status)} · EST ${thb(p.estPremium)}${p.effDate?' · Eff. '+esc(p.effDate):''}</div>
+    <div class="tk-m">${!isSales(me.role)?esc(p.sales)+' · ':''}${esc(p.products)} · ${esc(p.status)} · EST ${thb(p.estPremium)}${p.effDate?' · Eff. '+esc(dmy(p.effDate)):''}</div>
     ${(p.contactTh||p.contactEn||p.tel||p.mobile)?`<div class="tk-m">${esc([p.contactTh,p.contactEn].filter(Boolean).join(' / '))}${p.tel?' · Tel '+esc(p.tel):''}${p.mobile?' · '+esc(p.mobile):''}</div>`:''}
     <div class="tk-n">${dueBadge(p)}${p.nextAction?` <span>${esc(p.nextAction)}</span>`:''}</div>
     ${p.remark?`<div class="tk-m">“${esc(p.remark)}”</div>`:''}
@@ -247,10 +282,11 @@ function nextCell(p){
     if(!p.nextDate) h=p.probability>0?'<span class="due none">ยังไม่ตั้งวัน</span>':'';
     else{ const diff=Math.round((new Date(p.nextDate)-new Date(TODAY))/864e5);
       h=diff<0?`<span class="due over">เลยกำหนด ${-diff} วัน</span>`:diff===0?'<span class="due today">วันนี้</span>':`<span class="due soon${diff<=7?' wk':''}">อีก ${diff} วัน</span>`;
-      h+=` <span class="hint">${esc(p.nextDate)}</span>`; }
+      h+=` <span class="hint">${esc(dmy(p.nextDate))}</span>`; }
   }
   if(p.nextAction) h+=`<div class="nxa" title="${esc(p.nextAction)}">${esc(p.nextAction)}</div>`;
-  if(p.reason) h+=`<div class="nxa" title="${esc(p.reason)}">เหตุผล: ${esc(p.reason)}</div>`;
+  const rs=p.reason?p.reason+(p.reasonNote?' — '+p.reasonNote:''):'';
+  if(rs) h+=`<div class="nxa" title="${esc(rs)}">เหตุผล: ${esc(rs)}</div>`;
   return h;
 }
 const qs=()=>new URLSearchParams({...F,sort,dir,page,pageSize:50}).toString();
@@ -268,7 +304,7 @@ async function loadP(){
   $('#tbl').innerHTML=`<tr>${th('team','Team')}<th>Month</th>${th('company','Company (TH / Eng)')}<th>Business Type</th><th>Contact Person</th><th>Tel</th><th>Mobile</th><th>Tax ID</th><th>Address</th><th>Products</th><th>Status</th><th>Sales</th><th>Eff. Date</th><th class="n">Member</th>${th('estPremium','EST Premium','n')}<th class="n">Comm.%</th><th class="n">EST Comm.</th><th>Insurer - Quotations</th>${th('probability','% Probability')}<th>Remark / Action</th>${th('nextDate','ติดตามถัดไป')}<th class="n fc">FC Prem</th><th class="n fc">FC Comm.</th><th>Insurer</th><th></th></tr>`+
    (d.items.length?d.items.map(p=>`<tr><td>${esc(p.team)}</td><td>${esc(p.month)}</td><td class="co" title="${esc(p.company+(p.companyEn?' / '+p.companyEn:''))}">${esc(p.company)}${p.companyEn?`<div class="nxa">${esc(p.companyEn)}</div>`:''}</td>
      <td class="co" title="${esc(p.businessType)}">${esc(p.businessType)}</td><td>${esc(p.contactTh)}${p.contactEn?`<div class="nxa">${esc(p.contactEn)}</div>`:''}</td><td>${esc(p.tel)}</td><td>${esc(p.mobile)}</td><td>${esc(p.taxId)}</td>
-     <td class="co" title="${esc([p.addressTh,p.addressEn].filter(Boolean).join('\n'))}">${esc(p.addressTh)}${p.addressEn?`<div class="nxa">${esc(p.addressEn)}</div>`:''}</td><td>${esc(p.products)}</td><td>${esc(p.status)}</td><td>${esc(p.sales)}</td><td>${esc(p.effDate)}</td><td class="n">${num(p.members)}</td>
+     <td class="co" title="${esc([p.addressTh,p.addressEn].filter(Boolean).join('\n'))}">${esc(p.addressTh)}${p.addressEn?`<div class="nxa">${esc(p.addressEn)}</div>`:''}</td><td>${esc(p.products)}</td><td>${esc(p.status)}</td><td>${esc(p.sales)}</td><td>${esc(dmy(p.effDate))}</td><td class="n">${num(p.members)}</td>
      <td class="n">${num(p.estPremium)}</td><td class="n">${(p.commPct*100).toFixed(1)}%</td><td class="n">${num(p.estComm)}</td><td>${esc((p.insurerQuot||[]).join(' / '))}</td>
      <td>${p.canEdit?`<select data-prob="${esc(p.id)}" class="tag ${stageCls(p.probability)}">${PM.probabilities.map(v=>`<option value="${v.value}" ${v.value===p.probability?'selected':''}>${esc(stageOption(v))}</option>`).join('')}</select>`:`<span class="tag ${stageCls(p.probability)}">${esc(probLabel(p.probability))}</span>`}</td>
      <td class="co" title="${esc(p.remark)}">${esc(p.remark)}</td><td>${nextCell(p)}</td><td class="n fc">${num(p.fcPrem)}</td><td class="n fc">${num(p.fcComm)}</td><td>${esc(p.insurer||'')}</td>
@@ -291,7 +327,7 @@ async function loadP(){
   $('#tbl').onclick=listClick; $('#pcards').onclick=listClick;
   const listChange=async e=>{const id=e.target.dataset.prob; if(!id) return; const p=window._items[id]; const np=parseFloat(e.target.value); const resetSel=()=>{e.target.value=String(p.probability)};
     if(np===1 && !p.insurer){ resetSel(); openForm({...p,probability:1},'เลือก Insurer ที่ปิดการขายก่อนบันทึกสถานะ Won'); return }
-    if((np===0||np<0) && !p.reason){ resetSel(); openForm({...p,probability:np,reason:''},np===0?'เลือกเหตุผลที่แพ้ (Lose) ก่อนบันทึก':'เลือกเหตุผลที่พักไว้ (Non-active) ก่อนบันทึก'); return }
+    if(np===0||np<0){ resetSel(); openForm({...p,probability:np,reason:'',reasonNote:''},np===0?'เลือกเหตุผลที่แพ้ (Lose) ก่อนบันทึก':'เลือกเหตุผลที่พักไว้ (Non-active) ก่อนบันทึก'); return }
     const r=await api('/api/prospects/'+encodeURIComponent(id),'PUT',{...p,probability:np,updatedAt:p.updatedAt??'',nextDate:(np>0&&np<1&&!p.nextDate)?addDays(7):p.nextDate}); if(r.status===200) loadP(); else {$('#listErr').textContent=r.data?.error||'บันทึกไม่สำเร็จ'; loadP()}};
   $('#tbl').onchange=listChange; $('#pcards').onchange=listChange;
 }
@@ -319,8 +355,9 @@ function dupPopup(list,block,entered){
     const done=v=>{host.remove(); res(v)}; $('#dupNo').onclick=()=>done(false); $('#dupYes').onclick=()=>done(true); $('#dupNo').focus();
   });
 }
+const OTHER='อื่นๆ';   // เหตุผลที่ต้องพิมพ์รายละเอียด (ฐานข้อมูลบังคับซ้ำใน _p_parse)
 function openForm(p,notice){
-  const isNew=!p; const d=p||{team:wide()?PM.teams[0]:me.team,month:'',company:'',products:PM.products[0],status:PM.statuses[0],sales:isSales(me.role)?me.name:'',effDate:'',members:0,estPremium:0,commPct:0.07,insurerQuot:[],probability:0.25,remark:'',insurer:'',nextAction:'',nextDate:addDays(7),reason:'',history:[]};
+  const isNew=!p; const d=p||{team:wide()?PM.teams[0]:me.team,month:'',company:'',products:PM.products[0],status:PM.statuses[0],sales:isSales(me.role)?me.name:'',effDate:'',members:0,estPremium:0,commPct:0.07,insurerQuot:[],probability:0.25,remark:'',insurer:'',nextAction:'',nextDate:addDays(7),reason:'',reasonNote:'',history:[]};
   const salesOpts=t=>PM.sales.filter(s=>s.team===t).map(s=>s.name);
   if(!d.sales) d.sales=salesOpts(d.team)[0]||'';
   const hist=(d.history||[]);
@@ -330,7 +367,7 @@ function openForm(p,notice){
     <div class="f"><label>Sales</label>${isSales(me.role)?`<input class="ro" value="${esc(d.sales)}" disabled>`:`<select name="sales" id="salesSel">${salesOpts(d.team).map(s=>`<option ${s===d.sales?'selected':''}>${esc(s)}</option>`).join('')}</select>`}</div>
     <div class="f"><label>Month</label><select name="month"><option value="">(ไม่ระบุ)</option>${PM.months.map(m=>`<option ${m===d.month?'selected':''}>${m}</option>`).join('')}</select></div>
     <div class="f two"><label>Company (TH) *</label><input name="company" required maxlength="200" value="${esc(d.company)}" placeholder="ชื่อบริษัทภาษาไทย"></div>
-    <div class="f"><label>Eff. Date</label><input type="date" name="effDate" value="${esc(d.effDate)}"></div>
+    <div class="f"><label>Eff. Date</label>${dateBox('effDate',d.effDate,'Eff. Date')}</div>
     <div class="f two"><label>Company (Eng)</label><input name="companyEn" maxlength="200" value="${esc(d.companyEn||'')}" placeholder="Company name in English"></div>
     <div class="f"><label>Business Type (ลักษณะธุรกิจ)</label><input name="businessType" maxlength="200" value="${esc(d.businessType||'')}" placeholder="เช่น ผลิตชิ้นส่วนยานยนต์"></div>
     <div class="f full"><label>Address (TH) ที่อยู่บริษัท</label><textarea name="addressTh" rows="2" maxlength="500">${esc(d.addressTh||'')}</textarea></div>
@@ -353,16 +390,17 @@ function openForm(p,notice){
     <div class="f"><label>Stage (ตาม % ที่เลือก)</label><input class="ro" id="stage" disabled></div>
     <div class="f"><label>FC Prem / FC Comm. (อัตโนมัติ)</label><input class="ro" id="fc" disabled></div>
     <div class="f hide" id="reasonBox"><label id="reasonLabel">เหตุผล *</label><select name="reason"></select></div>
+    <div class="f two hide" id="noteBox"><label>ระบุเหตุผล (อื่นๆ) *</label><input name="reasonNote" maxlength="200" placeholder="อื่นๆ คืออะไร เช่น ลูกค้าควบรวมกิจการ" value="${esc(d.reasonNote||'')}"></div>
     <div class="f two" id="nextBox"><label>งานที่ต้องทำต่อ (Next action)</label><input name="nextAction" maxlength="200" placeholder="เช่น โทรติดตามใบเสนอราคา" value="${esc(d.nextAction)}"></div>
-    <div class="f" id="nextDateBox"><label id="nextDateLabel">วันติดตามครั้งถัดไป</label><input type="date" name="nextDate" value="${esc(d.nextDate)}"></div>
+    <div class="f" id="nextDateBox"><label id="nextDateLabel">วันติดตามครั้งถัดไป</label>${dateBox('nextDate',d.nextDate,'วันติดตาม')}</div>
     <div class="f hide" id="insBox"><label>Insurer ที่ปิดการขาย *</label><select name="insurer"><option value="">—</option>${withCur(PM.insurers,d.insurer,d.insurerQuot||[]).map(i=>`<option ${i===d.insurer?'selected':''}>${esc(i)}</option>`).join('')}</select></div>
-    <div class="f full"><label>Remark / Action</label><textarea name="remark" rows="2" maxlength="1000">${esc(d.remark)}</textarea>${isNew?'':'<span class="hint">ทุกครั้งที่แก้ข้อความแล้วกดบันทึก ระบบเก็บข้อความเดิมไว้ ดูย้อนหลังตามวันที่ได้จากปฏิทินด้านล่าง</span>'}</div>
+    <div class="f full"><label>Remark / Action</label><textarea name="remark" rows="2" maxlength="1000">${esc(d.remark)}</textarea>${isNew?'':'<span class="hint">ทุกครั้งที่แก้ข้อความแล้วกดบันทึก ระบบเก็บข้อความเดิมไว้ ดูย้อนหลังตามวันที่ได้จากปฏิทิน หรือดูทั้งหมดที่ History Remark ด้านล่าง</span>'}</div>
     ${isNew?'':'<div class="full rcal" id="rcal"><b>Remark ย้อนหลัง</b> <span class="hint">กำลังโหลด…</span></div>'}
     <details class="more"><summary>ข้อมูลเพิ่มเติม (ไม่บังคับ)</summary><div class="grid">
       <div class="f"><label>Member (จำนวนพนักงาน)</label><input type="number" min="0" name="members" value="${d.members}"></div>
       <div class="f full"><label>Insurer - Quotations (เลือกได้หลายบริษัท)</label><div class="chips">${withCur(PM.insurers,d.insurerQuot||[]).map(i=>`<label><input type="checkbox" name="iq" value="${esc(i)}" ${(d.insurerQuot||[]).includes(i)?'checked':''}>${esc(i)}</label>`).join('')}</div></div>
     </div></details>
-    ${hist.length?`<div class="hist"><b>ประวัติการเปลี่ยนแปลงล่าสุด</b>${hist.map(h=>`<div>${esc(h.time.slice(0,16))} · ${esc(h.user)} · ${esc(h.text)}</div>`).join('')}</div>`:''}
+    ${hist.length?`<div class="hist"><b>ประวัติการเปลี่ยนแปลงล่าสุด</b>${hist.map(h=>`<div>${esc(dmyt(h.time))} · ${esc(h.user)} · ${esc(dmyHist(h.text))}</div>`).join('')}</div>`:''}
     <div class="err full" id="fe"></div></form>
    <div class="row-end"><button class="sec" id="cancel">ยกเลิก</button><button class="act" id="save">บันทึก</button></div></div></div>`;
   const fm=$('#fm'); let prevProb=d.probability;
@@ -372,20 +410,23 @@ function openForm(p,notice){
     $('#estComm').value=num2(ec); $('#stage').value=PM.probabilities.find(v=>v.value===pr).stage; $('#fc').value=num(prem*Math.max(0,pr))+' / '+num(ec*Math.max(0,pr));
     const needReason=(pr===0||pr<0), tracked=(pr!==0&&pr!==1);
     $('#reasonBox').classList.toggle('hide',!needReason); $('#reasonLabel').textContent=pr===0?'เหตุผลที่แพ้ (Lose) *':'เหตุผลที่พักไว้ (Non-active) *';
+    $('#noteBox').classList.toggle('hide',!needReason||fm.reason.value!==OTHER);
     $('#nextBox').classList.toggle('hide',!tracked); $('#nextDateBox').classList.toggle('hide',!tracked);
     $('#nextDateLabel').textContent=pr<0?'วันทบทวน (กลับมาดูอีกครั้ง)':'วันติดตามครั้งถัดไป';
     $('#insBox').classList.toggle('hide',pr!==1)};
   fm.oninput=fm.onchange=recalc; fillReason(d.probability); recalc();
   fm.probability.addEventListener('change',()=>{const pr=+fm.probability.value; if(pr===0||pr<0){fm.reason.value='';fillReason(pr)}
-    if(pr!==0&&pr!==1&&!fm.nextDate.value) fm.nextDate.value=addDays(7); prevProb=pr; recalc()});
+    if(pr===0||pr===1) setDate(fm,'nextDate',fm.nextDate.value);   // ช่องถูกซ่อน: ทิ้งข้อความวันที่ที่พิมพ์ค้าง ไม่ให้กันการบันทึก
+    if(pr!==0&&pr!==1&&!fm.nextDate.value) setDate(fm,'nextDate',addDays(7)); prevProb=pr; recalc()});
   if(fm.team) fm.team.onchange=()=>{$('#salesSel').innerHTML=salesOpts(fm.team.value).map(s=>`<option>${esc(s)}</option>`).join('')};
-  fm.effDate.onchange=()=>{if(!fm.month.value && fm.effDate.value) fm.month.value=String(+fm.effDate.value.slice(5,7))};
+  wireDates(fm,(name,v)=>{if(name==='effDate'&&!fm.month.value) fm.month.value=String(+v.slice(5,7))});
   $('#cancel').onclick=()=>$('#modalHost').innerHTML='';
   if(!isNew) remarkCal(d.id);
   $('#save').onclick=async()=>{
     const pr=+fm.probability.value;
     if(!fm.reportValidity()) return;
-    if((pr===0||pr<0)&&!fm.reason.value){$('#fe').textContent='กรุณาเลือกเหตุผล'; return}
+    if((pr===0||pr<0)&&!fm.reason.value){$('#fe').textContent='กรุณาเลือกเหตุผล'; alertBox('ยังบันทึกไม่ได้','กรุณาเลือกเหตุผลที่'+(pr===0?'แพ้ (Lose)':'พักไว้ (Non-active)')+' ก่อนบันทึก',fm.reason); return}
+    if((pr===0||pr<0)&&fm.reason.value===OTHER&&!fm.reasonNote.value.trim()){$('#fe').textContent='กรุณาระบุเหตุผล (อื่นๆ)'; alertBox('กรุณาใส่เหตุผล','เลือกเหตุผล "อื่นๆ" ต้องระบุด้วยว่าคืออะไร จึงจะบันทึกได้',fm.reasonNote); return}
     if(pr===1&&!fm.insurer.value){$('#fe').textContent='เมื่อเลือก 100% (Won) ต้องเลือก Insurer ที่ปิดการขาย'; return}
     let confirmDup=false;
     const idCh=isNew||fm.company.value.trim()!==(d.company||'')||fm.companyEn.value.trim()!==(d.companyEn||'')||fm.taxId.value.trim()!==(d.taxId||'');
@@ -396,7 +437,7 @@ function openForm(p,notice){
       contactTh:fm.contactTh.value,contactEn:fm.contactEn.value,tel:fm.tel.value,mobile:fm.mobile.value,taxId:fm.taxId.value,effDate:fm.effDate.value,products:fm.products.value,status:fm.status.value,
       members:+fm.members.value||0,estPremium:+fm.estPremium.value||0,commPct:(+fm.commPct.value||0)/100,probability:pr,
       insurerQuot:[...fm.querySelectorAll('[name=iq]:checked')].map(x=>x.value),insurer:fm.insurer.value,remark:fm.remark.value,
-      nextAction:fm.nextAction.value,nextDate:fm.nextDate.value,reason:(pr===0||pr<0)?fm.reason.value:null};
+      nextAction:fm.nextAction.value,nextDate:fm.nextDate.value,reason:(pr===0||pr<0)?fm.reason.value:null,reasonNote:(pr===0||pr<0)&&fm.reason.value===OTHER?fm.reasonNote.value:''};
     if(!isNew) body.updatedAt=d.updatedAt??'';
     body.confirmDup=confirmDup;
     const send=()=>isNew?api('/api/prospects','POST',body):api('/api/prospects/'+encodeURIComponent(d.id),'PUT',body);
@@ -410,21 +451,21 @@ async function remarkCal(id){
   const r=await api('/api/prospects/'+encodeURIComponent(id)+'/remarks'); const host=$('#rcal'); if(!host) return;
   if(r.status!==200){host.innerHTML=`<b>Remark ย้อนหลัง</b> <span class="err">${esc(r.data?.error||'โหลดไม่สำเร็จ')}</span>`;return}
   const {remarks,activity,today}=r.data; const rd=new Set(remarks.map(x=>x.date)), ad=new Set(activity.map(x=>x.date));
-  const dTh=s=>`${+s.slice(8,10)} ${MTH[+s.slice(5,7)-1]} ${s.slice(0,4)}`;
   let sel='', ym=((remarks[0]||activity[0]||{}).date||today).slice(0,7);
-  const line=x=>`<div class="rc-i"><span class="hint">${esc(x.time)} · ${esc(x.user)}</span><div>${x.text?esc(x.text):'<span class="hint">(ลบข้อความ Remark ออก)</span>'}</div></div>`;
+  const line=(x,full)=>`<div class="rc-i"><span class="hint">${full===true?`<b>${dmy(x.date)}</b> `:''}${esc(x.time)} น. · ${esc(x.user)}</span><div>${x.text?esc(dmyHist(x.text)):'<span class="hint">(ลบข้อความ Remark ออก)</span>'}</div></div>`;
   const shift=n=>{const [y,m]=ym.split('-').map(Number), k=y*12+m-1+n; ym=Math.floor(k/12)+'-'+String(k%12+1).padStart(2,'0')};
   const draw=()=>{
     const [y,m]=ym.split('-').map(Number), first=new Date(Date.UTC(y,m-1,1)).getUTCDay(), n=new Date(Date.UTC(y,m,0)).getUTCDate();
     let cells='<i></i>'.repeat(first);
     for(let i=1;i<=n;i++){const s=ym+'-'+String(i).padStart(2,'0'), has=rd.has(s)?'has':ad.has(s)?'chg':'';
-      cells+=`<button type="button" data-rd="${s}" class="${has}${s===sel?' on':''}${s===today?' now':''}" aria-pressed="${s===sel}" aria-label="${dTh(s)}${has==='has'?' มี Remark':has==='chg'?' มีการเปลี่ยนแปลง':''}">${i}</button>`}
+      cells+=`<button type="button" data-rd="${s}" class="${has}${s===sel?' on':''}${s===today?' now':''}" aria-pressed="${s===sel}" aria-label="${dmy(s)}${has==='has'?' มี Remark':has==='chg'?' มีการเปลี่ยนแปลง':''}">${i}</button>`}
     let body;
     if(sel){ const a=remarks.filter(x=>x.date===sel), c=activity.filter(x=>x.date===sel);
-      body=`<div class="rc-h"><b>วันที่ ${dTh(sel)}</b> <button type="button" class="sec" data-rclear="1">ดูล่าสุด</button></div>`+(a.length?a.map(line).join(''):'<p class="hint">ไม่มี Remark ที่บันทึกในวันนี้</p>')+(c.length?`<div class="rc-s">การเปลี่ยนแปลงอื่นในวันนี้</div>${c.map(line).join('')}`:'');
-    } else body=remarks.length?`<div class="rc-h"><b>Remark ล่าสุด</b> <span class="hint">${dTh(remarks[0].date)}</span></div>${line(remarks[0])}`:'<div class="rc-h"><b>Remark ล่าสุด</b></div><p class="hint">ยังไม่มี Remark ที่บันทึกไว้</p>';
+      body=`<div class="rc-h"><b>วันที่ ${dmy(sel)}</b> <button type="button" class="sec" data-rclear="1">ดูล่าสุด</button></div>`+(a.length?a.map(x=>line(x)).join(''):'<p class="hint">ไม่มี Remark ที่บันทึกในวันนี้</p>')+(c.length?`<div class="rc-s">การเปลี่ยนแปลงอื่นในวันนี้</div>${c.map(x=>line(x)).join('')}`:'');
+    } else body=remarks.length?`<div class="rc-h"><b>Remark ล่าสุด</b> <span class="hint">${dmy(remarks[0].date)}</span></div>${line(remarks[0])}`:'<div class="rc-h"><b>Remark ล่าสุด</b></div><p class="hint">ยังไม่มี Remark ที่บันทึกไว้</p>';
     host.innerHTML=`<b>Remark ย้อนหลัง</b><div class="rc-w"><div class="rc-c"><div class="rc-n"><button type="button" class="sec" data-rm="-1" aria-label="เดือนก่อนหน้า">‹</button><span>${MTH[m-1]} ${y}</span><button type="button" class="sec" data-rm="1" aria-label="เดือนถัดไป">›</button></div>
-      <div class="rc-g">${['อา','จ','อ','พ','พฤ','ศ','ส'].map(x=>`<em>${x}</em>`).join('')}${cells}</div><div class="hint rc-l"><span class="k has"></span>มี Remark <span class="k chg"></span>มีการเปลี่ยนแปลงอื่น</div></div><div class="rc-b" aria-live="polite">${body}</div></div>`;
+      <div class="rc-g">${['อา','จ','อ','พ','พฤ','ศ','ส'].map(x=>`<em>${x}</em>`).join('')}${cells}</div><div class="hint rc-l"><span class="k has"></span>มี Remark <span class="k chg"></span>มีการเปลี่ยนแปลงอื่น</div></div><div class="rc-b" aria-live="polite">${body}</div></div>
+      <div class="rc-all"><div class="rc-h"><b>History Remark</b> <span class="hint">ทั้งหมด ${remarks.length} ครั้ง · ล่าสุดอยู่บนสุด</span></div><div class="rc-list" tabindex="0" role="region" aria-label="Remark ทั้งหมดของเคสนี้">${remarks.length?remarks.map(x=>line(x,true)).join(''):'<p class="hint">ยังไม่มี Remark ที่บันทึกไว้</p>'}</div></div>`;
   };
   host.onclick=e=>{const t=e.target.dataset; if(t.rd) sel=sel===t.rd?'':t.rd; else if(t.rclear) sel=''; else if(t.rm) shift(+t.rm); else return; draw()};
   draw();
@@ -518,7 +559,7 @@ async function bDash(){
   const st=StatusLike(k.ach,k.budget>0,d.hasData);
   let h=`<div class="tgt-sub">${periodText(d)} · ${kn}${BF.biz!=='All'?' · '+BF.biz:''}${BF.product!=='All'?' · '+esc(BF.product):''}${(d.scope==='company'||d.scope==='group')&&BF.team!=='All'?` · ทีม ${esc(BF.team)} <button type="button" class="sec" id="allT">ดูทุกทีม</button>`:''}</div>${note}${noTgt}
    <div class="tgt-grid">${kpi('เป้า'+(d.period==='month'?'เดือนนี้':'ช่วงที่เลือก'),'฿'+bn(k.budget),`เป้าทั้งปี ฿${bn(k.annualBudget)}`,bn(k.budget))}
-   ${kpi('ยอดจริง (Actual)','฿'+bn(k.actual),d.lastUpdated?'อัปเดตล่าสุด '+esc(d.lastUpdated.slice(0,16)):'')}
+   ${kpi('ยอดจริง (Actual)','฿'+bn(k.actual),d.lastUpdated?'อัปเดตล่าสุด '+esc(dmyt(d.lastUpdated)):'')}
    ${kpi('Achievement',bp(k.ach),chip(st))}
    ${kpi('ยังขาดอีก (Remaining)','฿'+bn(k.remaining),k.surplus>0?'เกินเป้า ฿'+bn(k.surplus):'')}
    ${kpi('YTD Budget','฿'+bn(k.ytdBudget),'ม.ค.–'+MTH[d.month-1])}${kpi('YTD Actual','฿'+bn(k.ytdActual),'YTD Achievement '+bp(k.ytdAch))}
@@ -568,7 +609,7 @@ async function bPerf(){
   const draw=()=>{
     const q=PS.q.trim().toLowerCase(); let rs=rows.filter(r=>!q||r.name.toLowerCase().includes(q)||r.team.toLowerCase().includes(q));
     rs=rs.sort((a,b)=>{const x=a[PS.col],y=b[PS.col]; if(x==null&&y==null) return 0; if(x==null) return 1; if(y==null) return -1; return (typeof x==='string'?x.localeCompare(y):x-y)*PS.dir});
-    $('#ptb').innerHTML=rs.map(r=>`<tr><td>${r._rank??'-'}</td><td>${esc(r.name)}</td><td>${esc(r.team)}</td><td>${r.hasTarget?bn(r._t):'<small>No Target</small>'}</td><td>${r.hasData?bn(r._a):'<small>No Data</small>'}</td><td>${bp(r.hasTarget?r._ach:null)}</td><td>${r.hasData?bp(r._tc):'-'}</td><td>${r.hasData?bp(r._sc):'-'}</td><td>${r._rem==null?'-':bn(r._rem)}</td><td>${chip(r.status)}</td><td>${esc((r.lastUpdated||'').slice(0,16)||'-')}</td></tr>`).join('')||'<tr><td colspan="11">ไม่พบรายการ</td></tr>';
+    $('#ptb').innerHTML=rs.map(r=>`<tr><td>${r._rank??'-'}</td><td>${esc(r.name)}</td><td>${esc(r.team)}</td><td>${r.hasTarget?bn(r._t):'<small>No Target</small>'}</td><td>${r.hasData?bn(r._a):'<small>No Data</small>'}</td><td>${bp(r.hasTarget?r._ach:null)}</td><td>${r.hasData?bp(r._tc):'-'}</td><td>${r.hasData?bp(r._sc):'-'}</td><td>${r._rem==null?'-':bn(r._rem)}</td><td>${chip(r.status)}</td><td>${esc(dmyt(r.lastUpdated)||'-')}</td></tr>`).join('')||'<tr><td colspan="11">ไม่พบรายการ</td></tr>';
     $('#pth').innerHTML='<tr>'+cols.map(([k,l])=>`<th data-s="${k}" tabindex="0" role="button" aria-sort="${PS.col===k?(PS.dir>0?'ascending':'descending'):'none'}">${l}${PS.col===k?(PS.dir>0?' ▲':' ▼'):''}</th>`).join('')+'</tr>';
   };
   let h=`<div class="tgt-sub">${periodText(d)} · ${kn}</div>`;
@@ -733,7 +774,7 @@ async function bEntry(){
 function eDraw(){
   const cell=(v,c,i)=>`<td><input class="tgt-in ed" inputmode="decimal" autocomplete="off" data-k="act" data-m="${c}" data-r="${i}" aria-label="${esc(EF.rows[i].name)} ${['NB Premium','RW Premium','','NB Commission','RW Commission'][c]}" value="${fv(v,false)}"></td>`;
   const body=EF.rows.map((r,i)=>`<tr data-row data-sec="a" data-idx="${i}"><td class="tgt-lbl">${esc(r.name)}${r.sample?' <span class="tgt-tag">ตัวอย่าง</span>':''}</td>${cell(r.nbPrem,0,i)}${cell(r.rwPrem,1,i)}<td class="tt" data-t="p">-</td>${cell(r.nbComm,3,i)}${cell(r.rwComm,4,i)}<td class="tt" data-t="c">-</td>
-    <td><input class="tgt-in ed rm" data-k="actr" data-m="6" maxlength="500" placeholder="หมายเหตุ / เหตุผลกรณีติดลบ" value="${esc(r.remark)}" aria-label="Remark ${esc(r.name)}"></td><td class="tgt-upd">${r.has?esc((r.updatedBy||'')+' · '+(r.updatedAt||'').slice(0,16)):'<small>ยังไม่บันทึก</small>'}</td></tr>`).join('');
+    <td><input class="tgt-in ed rm" data-k="actr" data-m="6" maxlength="500" placeholder="หมายเหตุ / เหตุผลกรณีติดลบ" value="${esc(r.remark)}" aria-label="Remark ${esc(r.name)}"></td><td class="tgt-upd">${r.has?esc((r.updatedBy||'')+' · '+dmyt(r.updatedAt)):'<small>ยังไม่บันทึก</small>'}</td></tr>`).join('');
   $('#eBody').innerHTML=`<p class="tgt-note">กรอกยอดจริงของลูกทีมทุกคนในหน้าเดียว แล้วกด "บันทึกทั้งหมด" · <b>ช่องว่าง = ยังไม่บันทึก</b> (ต่างจาก 0 ที่หมายถึงบันทึกว่าไม่มียอด) · ยอดติดลบ (ยกเลิก/ปรับปรุง) ต้องใส่เหตุผลในช่อง Remark · แก้ซ้ำเดือนเดิมจะอัปเดตรายการเดิม ไม่สร้างซ้ำ · วางจาก Excel ได้ (Ctrl+V) · Product: <b>${esc(EF.product)}</b> (ตามทีม) · ยอดทีมรวมจากลูกทีมอัตโนมัติ</p>
    <h2 class="tgt-h">${esc(EF.team)} — ${MTH[EF.month-1]} ${EF.year}</h2><div class="tgt-scroll tgt-sheet"><table class="tgt-sheettbl tgt-act"><thead><tr><th>Sales</th><th>NB Premium</th><th>RW Premium</th><th>Total Premium</th><th>NB Commission</th><th>RW Commission</th><th>Total Commission</th><th>Remark</th><th>อัปเดตล่าสุด</th></tr></thead>
    <tbody>${body||'<tr><td colspan="9">ทีมนี้ยังไม่มีสมาชิก</td></tr>'}</tbody><tfoot><tr class="tgt-grand"><td>รวมทีม (อัตโนมัติ)</td><td data-f="0">-</td><td data-f="1">-</td><td data-f="p">-</td><td data-f="3">-</td><td data-f="4">-</td><td data-f="c">-</td><td></td><td></td></tr></tfoot></table></div>`;
@@ -807,7 +848,7 @@ async function adminExports(){
   const r=await api('/api/admin/exports'); if(r.status!==200){$('#adm').innerHTML=`<div class="box err">${esc(r.data?.error||'เปิดไม่ได้')}</div>`;return}
   const us=r.data.users, cnt=()=>us.filter(u=>u.canExport&&u.active).length;
   $('#adm').innerHTML=`<div class="box"><b>สิทธิ์ Export ข้อมูล</b><p class="hint" style="margin:6px 0 0">ติ๊กเพื่อให้คนนั้น Export ไฟล์ Excel จาก Prospect และ Budget ได้ · <b>บันทึกทันทีที่ติ๊ก</b> · แต่ละคน Export ได้เฉพาะข้อมูลที่ตัวเองมองเห็นอยู่แล้ว · คนที่ไม่ติ๊กจะไม่เห็นปุ่ม Export · ทุกครั้งที่ Export บันทึกใน Audit log</p></div>
-  <div class="box"><h3>Export ได้ <span id="xCnt">${cnt()}</span> คน</h3><div class="tbl"><table><tr><th>Export ได้</th><th>ผู้ใช้</th><th>ตำแหน่ง</th><th>ทีม</th><th>Export ล่าสุด</th></tr>${us.map((u,i)=>`<tr style="${u.active?'':'opacity:.6'}"><td><input type="checkbox" data-x="${i}" aria-label="ให้ ${esc(u.name)} Export ได้" ${u.canExport?'checked':''} ${u.always?'disabled':''}>${u.always?' <span class="hint">ได้เสมอ</span>':''}</td><td><b>${esc(u.name)}</b><div class="hint">${esc(u.id)}${u.active?'':' · ปิดใช้งาน'}</div></td><td>${esc(posName(u))}</td><td>${esc(u.team||'-')}</td><td>${esc(u.last||'-')}</td></tr>`).join('')}</table></div></div>`;
+  <div class="box"><h3>Export ได้ <span id="xCnt">${cnt()}</span> คน</h3><div class="tbl"><table><tr><th>Export ได้</th><th>ผู้ใช้</th><th>ตำแหน่ง</th><th>ทีม</th><th>Export ล่าสุด</th></tr>${us.map((u,i)=>`<tr style="${u.active?'':'opacity:.6'}"><td><input type="checkbox" data-x="${i}" aria-label="ให้ ${esc(u.name)} Export ได้" ${u.canExport?'checked':''} ${u.always?'disabled':''}>${u.always?' <span class="hint">ได้เสมอ</span>':''}</td><td><b>${esc(u.name)}</b><div class="hint">${esc(u.id)}${u.active?'':' · ปิดใช้งาน'}</div></td><td>${esc(posName(u))}</td><td>${esc(u.team||'-')}</td><td>${esc(dmyt(u.last)||'-')}</td></tr>`).join('')}</table></div></div>`;
   $('#adm').onclick=null;
   $('#adm').onchange=async e=>{ const c=e.target; if(c.dataset.x===undefined) return; const u=us[+c.dataset.x], allow=c.checked; c.disabled=true;
     const rr=await api('/api/admin/exports','PUT',{id:u.id,allow}); c.disabled=false;
@@ -825,19 +866,22 @@ const BASE_TH={VP:'VP (เห็นและแก้ทีมที่ Admin �
 let masterKind='division';
 async function adminMaster(){
   const r=await api('/api/admin/master'); if(r.status!==200){$('#adm').innerHTML=`<div class="box err">${esc(r.data?.error||'เปิดไม่ได้')}</div>`;return}
-  const L=r.data.lists;
+  const L=r.data.lists; let insSort=r.data.insurerSort||'manual';
   const draw=(msg,bad)=>{
-    const [k,title,hint,max,unit]=MASTER.find(x=>x[0]===masterKind), it=L[k]||[], pos=k==='position';
+    const [k,title,hint,max,unit]=MASTER.find(x=>x[0]===masterKind), it=L[k]||[], pos=k==='position', ins=k==='insurer', auto=ins&&insSort==='alpha';
     $('#adm').innerHTML=`<div class="box"><b>ข้อมูลตัวเลือก</b><p class="hint" style="margin:6px 0 0">เพิ่มรายการที่ใช้ในฟอร์มต่างๆ ได้เอง มีผลเมื่อผู้ใช้รีเฟรชหน้า · <b>ปิดใช้</b> = ไม่ให้เลือกในรายการใหม่ แต่ข้อมูลเดิมยังอยู่ครบ · <b>ลบ</b> ได้เฉพาะที่ไม่มีข้อมูลใช้ · เปลี่ยนชื่อไม่ได้ ให้เพิ่มชื่อใหม่แล้วปิดชื่อเดิม · ทุกการแก้ไขบันทึกใน Audit log</p>
      <div class="mkinds" role="group" aria-label="เลือกรายการ">${MASTER.map(([v,l])=>`<button type="button" data-mk="${v}" class="${v===k?'act':''}" aria-pressed="${v===k}">${esc(l)}</button>`).join('')}</div></div>
     <div class="box"><h3>${esc(title)} (${it.length})</h3><p class="hint" style="margin:0 0 10px">${esc(hint)}</p>
      <form id="mAdd" class="madd"><input name="name" maxlength="${max}" placeholder="ชื่อใหม่" aria-label="ชื่อใหม่" autocomplete="off">${pos?`<select name="base" aria-label="ใช้สิทธิ์เหมือน"><option value="">— ใช้สิทธิ์เหมือน —</option>${r.data.bases.map(b=>`<option value="${esc(b)}">${esc(BASE_TH[b]||b)}</option>`).join('')}</select>`:''}<button class="act">เพิ่ม</button> <span id="mMsg" role="status" style="color:var(--${bad?'bad':'ok'})">${esc(msg||'')}</span></form>
-     <div class="tbl"><table><tr><th>ลำดับ</th><th>ชื่อ</th>${pos?'<th>สิทธิ์</th>':''}<th>ใช้อยู่</th><th>สถานะ</th><th></th></tr>${it.map((x,i)=>`<tr data-n="${i}" style="${x.active?'':'opacity:.6'}"><td><button type="button" data-mmv="-1" ${i===0?'disabled':''} aria-label="ขึ้น">↑</button><button type="button" data-mmv="1" ${i===it.length-1?'disabled':''} aria-label="ลง">↓</button></td><td><b>${esc(x.name)}</b></td>${pos?`<td>${x.fixed?'<span class="hint">ตำแหน่งหลัก</span>':'เหมือน '+esc(x.base)}</td>`:''}<td>${x.used} ${esc(unit)}</td><td>${x.active?'เปิดใช้':'ปิดใช้'}</td>
+     ${ins?`<div class="msort"><label>เรียงลำดับ <select id="insSort"><option value="alpha" ${auto?'selected':''}>ตามตัวอักษร A–Z, ก–ฮ (อัตโนมัติ)</option><option value="manual" ${auto?'':'selected'}>จัดลำดับเอง (ปุ่ม ↑ ↓)</option></select></label> <span class="hint">${auto?'บริษัทที่เพิ่มใหม่เข้าตำแหน่งตามตัวอักษรเอง':'บริษัทที่เพิ่มใหม่จะต่อท้าย'} · หน้า Prospect ใช้ลำดับเดียวกันนี้</span></div>`:''}
+     <div class="tbl"><table><tr><th>ลำดับ</th><th>ชื่อ</th>${pos?'<th>สิทธิ์</th>':''}<th>ใช้อยู่</th><th>สถานะ</th><th></th></tr>${it.map((x,i)=>`<tr data-n="${i}" style="${x.active?'':'opacity:.6'}"><td>${auto?i+1:`<button type="button" data-mmv="-1" ${i===0?'disabled':''} aria-label="ขึ้น">↑</button><button type="button" data-mmv="1" ${i===it.length-1?'disabled':''} aria-label="ลง">↓</button>`}</td><td><b>${esc(x.name)}</b></td>${pos?`<td>${x.fixed?'<span class="hint">ตำแหน่งหลัก</span>':'เหมือน '+esc(x.base)}</td>`:''}<td>${x.used} ${esc(unit)}</td><td>${x.active?'เปิดใช้':'ปิดใช้'}</td>
       <td class="acts">${x.fixed?'':`<button type="button" data-mact>${x.active?'ปิดใช้':'เปิดใช้'}</button> <button type="button" class="danger" data-mdel ${x.used?'disabled title="มีข้อมูลใช้อยู่ ลบไม่ได้ — ปิดใช้แทน"':''}>ลบ</button>`}</td></tr>`).join('')}</table></div></div>`;
   };
   const run=async(path,method,body,okText)=>{ const rr=await api(path,method,{kind:masterKind,...body}); if(rr.status===200) L[masterKind]=rr.data.items; draw(rr.status===200?okText:(rr.data?.error||'ไม่สำเร็จ'),rr.status!==200); return rr.status===200 };
   draw();
-  $('#adm').onchange=null;
+  $('#adm').onchange=async e=>{ if(e.target.id!=='insSort') return; const mode=e.target.value; e.target.disabled=true;
+    const rr=await api('/api/admin/master/insurer-sort','PUT',{mode}); if(rr.status===200){insSort=mode; L.insurer=rr.data.items}
+    draw(rr.status===200?(mode==='alpha'?'เรียงตามตัวอักษรแล้ว':'เปลี่ยนเป็นจัดลำดับเองแล้ว'):(rr.data?.error||'ไม่สำเร็จ'),rr.status!==200) };
   $('#adm').onsubmit=async e=>{ if(e.target.id!=='mAdd') return; e.preventDefault(); const f=e.target, name=f.elements.name.value.trim(), base=f.elements.base?f.elements.base.value:undefined;
     const say=t=>{const m=$('#mMsg'); m.style.color='var(--bad)'; m.textContent=t};
     if(!name){say('กรุณากรอกชื่อ');return} if(masterKind==='position'&&!base){say('กรุณาเลือกว่าใช้สิทธิ์เหมือนตำแหน่งใด');return}
@@ -859,7 +903,7 @@ async function adminTeams(){
   const D=r.data, teams=D.teams, active=teams.filter(t=>t.active);
   const members=teams.flatMap(t=>t.members.filter(m=>m.active).map(m=>({...m,team:t.name})));
   const pend=D.moves.filter(m=>m.status==='pending');
-  $('#adm').innerHTML=`<div class="box"><b>จัดการทีมและลูกทีม</b><p class="hint" style="margin:6px 0 0">ทุกการแก้ไขบันทึกใน Audit log · ลบทีมที่มีข้อมูลไม่ได้ (ปิดใช้งานแทน) · เดือนปัจจุบัน ${esc(D.month)}</p></div><div id="tmsg"></div>
+  $('#adm').innerHTML=`<div class="box"><b>จัดการทีมและลูกทีม</b><p class="hint" style="margin:6px 0 0">ทุกการแก้ไขบันทึกใน Audit log · ลบทีมที่มีข้อมูลไม่ได้ (ปิดใช้งานแทน) · เดือนปัจจุบัน ${esc(my(D.month))}</p></div><div id="tmsg"></div>
   <div class="box"><h3>รายชื่อทีม</h3><div class="tbl"><table><tr><th>ลำดับ</th><th>ชื่อทีม</th><th>Division</th><th>Product</th><th>VP / AVP</th><th>M</th><th>AM / Sale Rep.</th><th>ดีลเปิด</th><th>ใช้งาน</th><th></th></tr>`+
   teams.map((t,i)=>`<tr data-t="${esc(t.id)}" style="${t.active?'':'opacity:.6'}"><td><button data-up="${i}" ${i===0?'disabled':''} aria-label="ขึ้น">↑</button><button data-dn="${i}" ${i===teams.length-1?'disabled':''} aria-label="ลง">↓</button></td>
    <td><input name="name" value="${esc(t.name)}" maxlength="20" style="width:90px"></td>
@@ -874,17 +918,17 @@ async function adminTeams(){
   <div class="box"><h3>ย้ายลูกทีม</h3><div class="tgt-tool" style="gap:10px;flex-wrap:wrap;display:flex;align-items:flex-end">
    <label>คน<br><select id="mvUser">${optList(members.map(m=>[m.id,`${m.name} (${m.team}) · ดีลเปิด ${m.openDeals}`]),'','— เลือกสมาชิก —')}</select></label>
    <label>ย้ายไปทีม<br><select id="mvTeam">${optList(active.map(t=>t.name),'','— เลือกทีม —')}</select></label>
-   <label>เดือนที่มีผล<br><input type="month" id="mvEff" value="${esc(D.month)}"></label>
+   <label>เดือนที่มีผล<br><select id="mvEff">${monthOpts(D.month,-24,36)}</select></label>
    <label>เหตุผล<br><input id="mvReason" maxlength="200" style="width:200px" placeholder="เช่น ปรับโครงสร้างทีม"></label></div>
    <div id="mvDeals" style="margin-top:10px"></div><div style="margin-top:10px"><button id="mvPrev">ดูสรุปก่อนยืนยัน</button> <button class="act" id="mvGo" disabled>ยืนยันการย้าย</button></div><div id="mvOut" class="hint" style="margin-top:8px"></div>
    <p class="hint">ข้อมูลย้อนหลังไม่ย้ายตาม: ยอดจริงก่อนเดือนที่มีผลยังนับให้ทีมเดิม · ตั้งล่วงหน้าได้ ระบบจะใช้จริงเมื่อถึงเดือนนั้น</p></div>
   <div class="box"><h3>เปลี่ยน M ของทีม</h3><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
    <label>ทีม<br><select id="mgTeam">${optList(active.map(t=>[t.id,t.name+(t.manager?' (ปัจจุบัน: '+t.manager.name+')':'')]),'','— เลือกทีม —')}</select></label>
    <label>M คนใหม่ (ต้องเป็นคนในทีมนั้น)<br><select id="mgUser"><option value="">— เลือกทีมก่อน —</option></select></label>
-   <label>เดือนที่มีผล<br><input type="month" id="mgEff" value="${esc(D.month)}" max="${esc(D.month)}"></label>
+   <label>เดือนที่มีผล<br><select id="mgEff">${monthOpts(D.month,-24,0)}</select></label>
    <label>เหตุผล<br><input id="mgReason" maxlength="200" style="width:200px"></label><button class="act" id="mgGo">เปลี่ยน M</button></div><div id="mgOut" class="hint" style="margin-top:8px"></div>
    <p class="hint">1 ทีมมี M ได้ทีละ 1 คน · M คนเดิมจะกลับเป็น AM ของทีม (เปลี่ยนเป็น Sale Rep. ได้ที่หน้าผู้ใช้) · ผู้ดูแลหลายทีม (VP / AVP) กำหนดที่หน้าผู้ใช้ · ต้องมีผลไม่เกินเดือนปัจจุบัน</p></div>
-  <div class="box"><h3>การย้ายล่วงหน้าที่ยังไม่มีผล (${pend.length})</h3>${pend.length?`<table><tr><th>คน</th><th>จาก → ไป</th><th>มีผล</th><th>ดีลเปิด</th><th>เหตุผล</th><th></th></tr>`+pend.map(m=>`<tr><td>${esc(m.userName)}</td><td>${esc(m.fromTeam)} → ${esc(m.toTeam)}</td><td>${esc(m.eff)}</td><td>${m.dealMode==='follow'?'ย้ายตามคน':m.dealMode==='stay'?'โอนให้ '+esc(m.dealToName||''):'-'}</td><td>${esc(m.reason)}</td><td><button data-cancel="${m.id}">ยกเลิก</button></td></tr>`).join('')+`</table>`:'<span class="hint">ไม่มี</span>'}</div>
+  <div class="box"><h3>การย้ายล่วงหน้าที่ยังไม่มีผล (${pend.length})</h3>${pend.length?`<table><tr><th>คน</th><th>จาก → ไป</th><th>มีผล</th><th>ดีลเปิด</th><th>เหตุผล</th><th></th></tr>`+pend.map(m=>`<tr><td>${esc(m.userName)}</td><td>${esc(m.fromTeam)} → ${esc(m.toTeam)}</td><td>${esc(my(m.eff))}</td><td>${m.dealMode==='follow'?'ย้ายตามคน':m.dealMode==='stay'?'โอนให้ '+esc(m.dealToName||''):'-'}</td><td>${esc(m.reason)}</td><td><button data-cancel="${m.id}">ยกเลิก</button></td></tr>`).join('')+`</table>`:'<span class="hint">ไม่มี</span>'}</div>
   <details class="box"><summary><b>ประวัติคนในทีม</b></summary><div class="tbl"><table><tr><th>ประเภท</th><th>คน</th><th>ทีม</th><th>ตั้งแต่</th><th>ถึง</th></tr>`+D.history.filter(h=>h.from!=='2000-01'||h.to||true).map(h=>`<tr><td>${h.kind==='manager'?'M':'AM / Sale Rep.'}</td><td>${esc(h.userName)}</td><td>${esc(h.team)}</td><td>${h.from==='2000-01'?'เริ่มต้น':esc(h.from)}</td><td>${h.to?esc(h.to):'ปัจจุบัน'}</td></tr>`).join('')+`</table></div></details>`;
   const say=(sel,ok,t)=>{const m=typeof sel==='string'?$(sel):sel; if(m){m.style.color=ok?'var(--ok)':'var(--bad)'; m.textContent=t}};
   const byId=Object.fromEntries(teams.map(t=>[t.id,t]));
@@ -916,6 +960,8 @@ async function adminTeams(){
 const IW_STEPS=['อัปโหลด','เลือก Sheet','ดูตัวอย่าง','แมปคอลัมน์','ตรวจข้อมูล','ตรวจซ้ำ','สรุปก่อนนำเข้า','ยืนยัน','ผลลัพธ์'];
 const PF=[['team','Team *'],['company','Company (TH) *'],['products','Products *'],['status','Status *'],['sales','Sales *'],['probability','% Probability *'],['effDate','Eff. Date'],['members','Member'],['estPremium','EST Premium'],['commPct','Comm. %'],['insurerQuot','Insurer - Quotations'],['insurer','Insurer'],['remark','Remark / Action'],['month','Month (ไม่ใช้ — คำนวณจาก Eff. Date)']];
 let IW=null;
+// เซลล์วันที่ของ Excel เก็บเป็นเลขลำดับวัน: ในตัวอย่างข้อมูลแสดงเป็น DD/MM/YYYY (ค่าที่นำเข้าจริงฐานข้อมูลแปลงเองจากไฟล์)
+const xDate=c=>/^\d{5}(\.\d+)?$/.test(c)&&+c>=32874&&+c<73416?dmy(new Date(Math.round((Math.floor(+c)-25569)*864e5)).toISOString().slice(0,10)):c;
 const iwNew=()=>({step:1,sid:null,fileName:'',sheets:[],sheet:'',kind:'prospect',year:2027,metric:'prem',headerRow:0,prev:null,mapping:{},insMap:{},ownMap:{},dupMode:'skip',annualMode:'month',skipErrors:false,report:null,result:null,busy:false,batches:null,sample:0});
 async function adminImport(){
   if(!IW) IW=iwNew();
@@ -934,7 +980,7 @@ function iwRender(){
   const nav=(back,next,nextLabel,nextOk=true)=>`<div style="margin-top:12px;display:flex;gap:8px"><button data-iw="cancel">ยกเลิกและทิ้งไฟล์</button>${back?'<button data-iw="back">‹ ย้อนกลับ</button>':''}${next?`<button class="act" data-iw="next" ${nextOk&&!S.busy?'':'disabled'}>${nextLabel||'ถัดไป ›'}</button>`:''}</div>`;
   if(st===1){
     body=`<div class="box"><h3>1) อัปโหลดไฟล์ .xlsx</h3>${note}<input type="file" id="iwFile" accept=".xlsx"> ${busy}<div id="iwMsg" class="hint"></div></div>
-    <div class="box"><h3>ประวัติการนำเข้า</h3>${(S.batches||[]).length?`<div class="tbl"><table><tr><th>#</th><th>ชนิด</th><th>เวลา</th><th>โดย</th><th>ไฟล์</th><th>เพิ่ม</th><th>อัปเดต</th><th>ข้าม</th><th></th></tr>`+S.batches.map(b=>`<tr><td>${b.id}</td><td>${{prospect:'Prospect',target:'Budget Target',actual:'Budget Actual'}[b.kind]||b.kind}${b.year?' '+b.year:''}</td><td>${esc(b.at)}</td><td>${esc(b.by)}</td><td>${esc(b.fileName)}</td><td>${b.added}</td><td>${b.updated}</td><td>${b.skipped}</td><td>${b.rolledBack?'<span class="hint">ย้อนแล้ว '+esc(b.rolledBackAt||'')+'</span>':`<button data-rb="${b.id}">ย้อนการนำเข้าครั้งนี้</button>`}</td></tr>`).join('')+`</table></div>`:'<span class="hint">ยังไม่มีการนำเข้า</span>'}
+    <div class="box"><h3>ประวัติการนำเข้า</h3>${(S.batches||[]).length?`<div class="tbl"><table><tr><th>#</th><th>ชนิด</th><th>เวลา</th><th>โดย</th><th>ไฟล์</th><th>เพิ่ม</th><th>อัปเดต</th><th>ข้าม</th><th></th></tr>`+S.batches.map(b=>`<tr><td>${b.id}</td><td>${{prospect:'Prospect',target:'Budget Target',actual:'Budget Actual'}[b.kind]||b.kind}${b.year?' '+b.year:''}</td><td>${esc(dmyt(b.at))}</td><td>${esc(b.by)}</td><td>${esc(b.fileName)}</td><td>${b.added}</td><td>${b.updated}</td><td>${b.skipped}</td><td>${b.rolledBack?'<span class="hint">ย้อนแล้ว '+esc(dmyt(b.rolledBackAt))+'</span>':`<button data-rb="${b.id}">ย้อนการนำเข้าครั้งนี้</button>`}</td></tr>`).join('')+`</table></div>`:'<span class="hint">ยังไม่มีการนำเข้า</span>'}
     <p class="hint">ย้อนได้เฉพาะแถวของ batch นั้นที่ยังไม่ถูกแก้ไขต่อ</p></div>
     <div class="box"><h3>ล้างข้อมูลตัวอย่าง</h3><p class="hint">ดีล Prospect ตัวอย่างที่มากับเดโม (ไม่เคยถูกแก้ไขและไม่ได้มาจากการนำเข้า) มี ${S.sample} รายการ — ไม่แตะดีลที่นำเข้า/ที่ผู้ใช้สร้างหรือแก้ไข · ส่วน Budget ใช้ปุ่ม “ล้างข้อมูลตัวอย่าง” เดิมในหน้า Budget</p><button data-iw="clearsample" ${S.sample?'':'disabled'}>ล้างดีลตัวอย่าง</button></div>`;
   } else if(st===2){
@@ -945,9 +991,10 @@ function iwRender(){
      ${S.kind!=='prospect'?'<p class="hint">ตัวนำเข้า Budget ทำตามรูปแบบที่ระบุ (แถว = Team×Product×NB/RW หรือ เซลส์ · คอลัมน์ = Jan–Dec + Annual) — ยังไม่เคยทดสอบกับไฟล์ Excel จริง</p>':''}${nav(true,true,null,!!S.sheet)}</div>`;
   } else if(st===3){
     const p=S.prev;
+    const hdr=(p?.preview||[]).find(r=>r.row===S.headerRow), dateCol=new Set((hdr?.cells||[]).flatMap((c,i)=>/date|วันที่/i.test(c)?[i]:[]));
     body=`<div class="box"><h3>3) ดูตัวอย่างข้อมูล</h3><p class="hint">Sheet “${esc(S.sheet)}” · ระบบเดาแถวหัวตาราง = <b>${S.headerRow||'ไม่พบ'}</b> (แถวที่มีชื่อคอลัมน์) — แก้ได้ถ้าไม่ถูก</p>
      <label>แถวหัวตาราง <input type="number" id="iwHdr" value="${S.headerRow||''}" min="1" style="width:80px"></label> <button data-iw="rehdr">ใช้แถวนี้</button>
-     <div class="tbl" style="margin-top:8px;max-height:340px"><table><tr><th>แถว</th>${(p?.columns||[]).map(c=>`<th>${c.col}</th>`).join('')}</tr>${(p?.preview||[]).map(r=>`<tr ${r.row===S.headerRow?'style="background:#eaf0ff;font-weight:600"':''}><td>${r.row}</td>${r.cells.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div>${nav(true,true,null,!!S.headerRow)}</div>`;
+     <div class="tbl" style="margin-top:8px;max-height:340px"><table><tr><th>แถว</th>${(p?.columns||[]).map(c=>`<th>${c.col}</th>`).join('')}</tr>${(p?.preview||[]).map(r=>`<tr ${r.row===S.headerRow?'style="background:#eaf0ff;font-weight:600"':''}><td>${r.row}</td>${r.cells.map((c,i)=>`<td>${esc(r.row>S.headerRow&&dateCol.has(i)?xDate(c):c)}</td>`).join('')}</tr>`).join('')}</table></div>${nav(true,true,null,!!S.headerRow)}</div>`;
   } else if(st===4){
     const cols=S.prev?.columns||[]; const copt=(sel)=>`<option value="">— ไม่ใช้ —</option>`+cols.map(c=>`<option value="${c.col}" ${c.col===sel?'selected':''}>${c.col}${c.header?': '+esc(c.header):''}</option>`).join('');
     let fields;
@@ -1062,7 +1109,7 @@ async function adminUsers(){
   $('#adm').innerHTML=`<div class="box"><b>วิธีกำหนดสิทธิ์</b><p class="hint" style="margin:6px 0 0">1) ให้พนักงานกด “สมัครสมาชิก” ที่หน้าเข้าสู่ระบบ → 2) คำขอจะขึ้นในกล่อง “รออนุมัติ” ด้านล่าง → 3) เลือก <b>ตำแหน่ง</b> <b>ทีม</b> และ <b>Type</b> แล้วกด อนุมัติ · <b>VP / AVP</b> เห็นและแก้ไขได้เฉพาะทีมที่ Admin ติ๊กใน “ทีมที่ดูได้” · <b>M</b> เห็นทั้งทีมของตัวเอง · <b>AM / Sale Rep.</b> เห็นเฉพาะงานของตัวเอง · การแก้ไขมีผลทันที (ผู้ใช้ต้องรีเฟรชหน้า) และบันทึกใน Audit log · ชื่อที่แสดงของ AM / Sale Rep. ต้องตรงกับชื่อเซลส์ในข้อมูล Prospect จึงจะเห็นดีลของตัวเอง</p></div>
   <div id="tmpbox"></div>`+
   (pend.length?`<div class="box" style="border-color:#e0a82e"><h3>รออนุมัติ (${pend.length})</h3><div class="tbl"><table><tr><th>ผู้สมัคร</th><th>ตำแหน่ง</th><th>ทีม</th><th>Type</th><th>เมนูที่ใช้ได้</th><th></th></tr>`+
-    pend.map(u=>`<tr data-u="${esc(u.id)}" data-pend="1"><td><b>${esc(u.name)}</b><div class="hint">${esc(u.id)} · สมัคร ${esc(u.createdAt)}</div></td>
+    pend.map(u=>`<tr data-u="${esc(u.id)}" data-pend="1"><td><b>${esc(u.name)}</b><div class="hint">${esc(u.id)} · สมัคร ${esc(dmyt(u.createdAt))}</div></td>
      <td><select name="role">${roleOpts('Sale Rep.')}</select></td><td><select name="team">${teamOpts('')}</select>${viewBox(u,'Sale Rep.')}</td><td>${typeSel('','Sale Rep.')}</td>
      <td class="mods">${modBox(u,false,defMods('Sale Rep.',''))}</td>
      <td><button class="act" data-ok="${esc(u.id)}">อนุมัติ</button> <button data-no="${esc(u.id)}">ปฏิเสธ</button> <span class="hint" data-msg></span></td></tr>`).join('')+`</table></div></div>`:'')+
@@ -1108,7 +1155,9 @@ async function adminUsers(){
 }
 // ระยะที่ 7: แสดงข้อมูลก่อน/หลังแก้ไข (เฉพาะช่องที่เปลี่ยน; สร้างใหม่/ลบ แสดงทุกช่องที่มีค่า)
 const AUD_SKIP=['owner_id','seq','updated_at','updated_by','created_at','batch'];
-const audVal=v=>v==null||v===''?'—':Array.isArray(v)?v.join(' / '):typeof v==='object'?JSON.stringify(v):String(v);
+const audDate=v=>/^\d{4}-\d\d-\d\d( \d\d:\d\d(:\d\d)?)?$/.test(v)?dmy(v):/^\d{4}-\d\d$/.test(v)?my(v)
+  :/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(v)&&!isNaN(Date.parse(v))?new Date(v).toLocaleString('en-GB',{timeZone:'Asia/Bangkok'}).replace(',',''):v;
+const audVal=v=>v==null||v===''?'—':Array.isArray(v)?v.join(' / '):typeof v==='object'?JSON.stringify(v):audDate(String(v));
 function auditDiff(a){
   if(!a.before&&!a.after) return '';
   const b=a.before||{}, f=a.after||{};
@@ -1122,7 +1171,7 @@ async function adminTrash(){
   const r=await api('/api/admin/prospects/trash'); if(r.status!==200){$('#adm').innerHTML=`<div class="box err">${esc(r.data?.error||'เปิดไม่ได้')}</div>`;return}
   const it=r.data.items||[];
   $('#adm').innerHTML=`<div class="box"><b>ดีลที่ถูกลบ</b><p class="hint" style="margin:6px 0 0">ดีลที่ลบจากหน้า Prospect ถูกเก็บไว้ที่นี่พร้อมประวัติ กด “กู้คืน” เพื่อนำกลับด้วยรหัสและข้อมูลเดิม · ทุกการลบ/กู้คืนบันทึกใน Audit log พร้อมข้อมูลก่อนลบ · กู้คืนไม่ได้ถ้าบริษัทนี้มีทีมอื่นดูแลอยู่แล้ว หรือทีมถูกลบไปแล้ว</p></div><div id="trmsg"></div>
-  <div class="box"><div class="tbl"><table><tr><th>รหัส</th><th>บริษัท</th><th>ทีม · Sales</th><th>สถานะ</th><th>EST Premium</th><th>ลบเมื่อ · โดย</th><th></th></tr>${it.length?it.map(x=>`<tr><td>${esc(x.id)}</td><td><b>${esc(x.company)}</b><div class="hint">${esc(x.products||'')} · ${esc(x.status||'')}</div></td><td>${esc(x.team)} · ${esc(x.sales||'')}</td><td>${esc(x.stage||'')}</td><td>${thb(x.estPremium)}</td><td>${esc(x.deletedAt)}<div class="hint">${esc(x.deletedBy)}</div></td><td><button class="act" data-restore="${esc(x.id)}">กู้คืน</button></td></tr>`).join(''):'<tr><td colspan="7" class="hint">ไม่มีดีลที่ถูกลบ</td></tr>'}</table></div></div>`;
+  <div class="box"><div class="tbl"><table><tr><th>รหัส</th><th>บริษัท</th><th>ทีม · Sales</th><th>สถานะ</th><th>EST Premium</th><th>ลบเมื่อ · โดย</th><th></th></tr>${it.length?it.map(x=>`<tr><td>${esc(x.id)}</td><td><b>${esc(x.company)}</b><div class="hint">${esc(x.products||'')} · ${esc(x.status||'')}</div></td><td>${esc(x.team)} · ${esc(x.sales||'')}</td><td>${esc(x.stage||'')}</td><td>${thb(x.estPremium)}</td><td>${esc(dmyt(x.deletedAt))}<div class="hint">${esc(x.deletedBy)}</div></td><td><button class="act" data-restore="${esc(x.id)}">กู้คืน</button></td></tr>`).join(''):'<tr><td colspan="7" class="hint">ไม่มีดีลที่ถูกลบ</td></tr>'}</table></div></div>`;
   $('#adm').onclick=async e=>{const id=e.target.dataset.restore; if(!id) return; if(!confirm('กู้คืนดีล '+id+' ?')) return;
     const rr=await api('/api/admin/prospects/'+encodeURIComponent(id)+'/restore','POST');
     if(rr.status===200){admToast('กู้คืน '+id+' แล้ว'); adminTrash()} else $('#trmsg').innerHTML=`<div class="box err">${esc(rr.data?.error||'กู้คืนไม่สำเร็จ')}</div>`};
@@ -1130,7 +1179,7 @@ async function adminTrash(){
 async function adminAudit(){
   const r=await api('/api/admin/audit');
   $('#adm').innerHTML=(me.role==='Admin'?`<div class="box"><b>สำรองข้อมูล</b><div class="note">ดาวน์โหลดสำเนาข้อมูลงานทั้งหมด (ผู้ใช้ ทีม ดีล Budget ประวัติ Audit log) เป็นไฟล์ JSON ไม่รวมรหัสผ่าน ไฟล์นี้มีข้อมูลเบี้ยจริง เก็บในที่ปลอดภัย ห้ามส่งต่อหรืออัปโหลดขึ้นบริการภายนอก</div>
-    <button type="button" class="sec" id="bkDl">ดาวน์โหลดไฟล์สำรอง (JSON)</button> <span id="bkMsg" class="note"></span></div>`:'')+`<div class="box"><div class="tbl"><table><tr><th>เวลา</th><th>ผู้ใช้</th><th>การกระทำ</th><th>เป้าหมาย</th><th>ผล</th><th>รายละเอียด</th></tr>`+(r.data||[]).map(a=>`<tr><td>${esc(a.time)}</td><td>${esc(a.user)}</td><td>${esc(a.action)}</td><td>${esc(a.target)}</td><td><span class="tag ${a.result.startsWith('OK')?'OK':'DENIED'}">${esc(a.result)}</span></td><td>${esc(a.detail)}${auditDiff(a)}</td></tr>`).join('')+`</table></div></div>`;
+    <button type="button" class="sec" id="bkDl">ดาวน์โหลดไฟล์สำรอง (JSON)</button> <span id="bkMsg" class="note"></span></div>`:'')+`<div class="box"><div class="tbl"><table><tr><th>เวลา</th><th>ผู้ใช้</th><th>การกระทำ</th><th>เป้าหมาย</th><th>ผล</th><th>รายละเอียด</th></tr>`+(r.data||[]).map(a=>`<tr><td>${esc(dmy(a.time))}</td><td>${esc(a.user)}</td><td>${esc(a.action)}</td><td>${esc(a.target)}</td><td><span class="tag ${a.result.startsWith('OK')?'OK':'DENIED'}">${esc(a.result)}</span></td><td>${esc(a.detail)}${auditDiff(a)}</td></tr>`).join('')+`</table></div></div>`;
   if($('#bkDl')) $('#bkDl').onclick=async()=>{
     const b=$('#bkDl'); b.disabled=true; $('#bkMsg').textContent='กำลังเตรียมไฟล์…';
     try{

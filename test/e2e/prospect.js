@@ -46,7 +46,7 @@ const tab = async (page, k) => { await page.click(`#ptabs [data-pt="${k}"]`); aw
     // Export CSV
     const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 10000 }), page.click('#exp')]);
     const p = await dl.path(); const buf = fs.readFileSync(p);
-    ok(buf[0] === 0x50 && buf[1] === 0x4B && /^prospects-\d{8}\.xlsx$/.test(dl.suggestedFilename()), 'Manager: Export Excel ดาวน์โหลดได้ (.xlsx)');
+    ok(buf[0] === 0x50 && buf[1] === 0x4B && /^prospects-\d\d-\d\d-\d{4}\.xlsx$/.test(dl.suggestedFilename()), 'Manager: Export Excel ดาวน์โหลดได้ (.xlsx)');
     // เพิ่ม Prospect ที่ซ้ำกับทีมอื่น -> popup บล็อก
     await page.click('#add');
     await page.waitForSelector('#fm');
