@@ -1369,8 +1369,8 @@ declare u public.profiles; v_team text := coalesce(q->>'team', ''); t date := pu
 begin
   u := public._me();
   if not public._module_ok(u, 'prospect') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
-  select coalesce(array_agg(p order by p.seq), '{}') into v_rows from public.prospects p
-  where public._can_see(u, p.team, p.owner_id) and (v_team in ('', 'All') or p.team = v_team);
+  -- ใช้ตัวกรองชุดเดียวกับรายการทั้งหมด (กราฟในแท็บนั้นต้องตรงกับรายการ) ส่วนหน้าภาพรวมส่งมาแค่ทีมกับเดือน/ปี
+  select coalesce(array_agg(p order by p.seq), '{}') into v_rows from public._p_filtered(u, coalesce(q, '{}'::jsonb) - 'effYear' - 'effMonth') p;
   -- ระยะที่ 13: กรองเดือน/ปีตาม Eff. Date มีผลกับทุกตัวเลขในหน้า (ปีที่เลือกได้ = ปีที่มีดีลในขอบเขตที่เห็น)
   select coalesce(jsonb_agg(distinct extract(year from p.eff_date)::int) filter (where p.eff_date is not null), '[]'::jsonb), count(*) filter (where p.eff_date is null)
     into years, no_eff from unnest(v_rows) p;

@@ -81,6 +81,13 @@ begin
   perform t.ok((public.api_prospects('{"effYear":"2031","effMonth":"1"}')->>'total')::int = 3 and (public.api_prospects('{"effYear":"All","effMonth":"All"}')->>'total')::int = 6, 'รายการทั้งหมดกรองตาม Eff. Date ได้เท่ากับหน้าภาพรวม');
   perform t.as_user('p13m');
   perform t.ok(t.p13_mon(public.api_prospects_dashboard('{"effYear":"2031","effMonth":"1"}')) = '2031-01=2050/1000', 'M เห็นยอดทั้งทีม');
+  -- กราฟในแท็บรายการทั้งหมดใช้ตัวกรองเดียวกับรายการทุกตัว
+  foreach s in array array['{"prob":"0"}', '{"sales":"P13 Rep"}', '{"q":"ปีก่อน"}', '{"products":"IL"}', '{"month":"1"}', '{"due":"nodate"}', '{"status":"New Business","effYear":"2031"}', '{"team":"T13B"}', '{"month":"All","prob":"All","due":"All","sort":"company","page":"2"}'] loop
+    r := public.api_prospects_dashboard(s::jsonb); x := public.api_prospects(s::jsonb);
+    perform t.ok((r->'kpi'->>'deals')::int = (x->>'total')::int and (r->'kpi'->>'estPremium')::numeric = (x->'kpi'->>'estPremium')::numeric
+                 and coalesce((select sum((e->>'deals')::int) from jsonb_array_elements(r->'months') e), 0) = (x->>'total')::int, 'กราฟตรงกับรายการเมื่อกรอง ' || s || ' (' || (x->>'total') || ')');
+  end loop;
+  perform t.ok((public.api_prospects('{"prob":"0"}')->>'total')::int = 1 and public.api_prospects_dashboard('{"sales":"P13 Rep","effYear":"2031"}')->'years' = '[2031]'::jsonb, 'ตัวกรองมีผลจริง และปีที่เลือกได้มาจากเคสที่ผ่านตัวกรองอื่น');
   perform t.as_user('p13mb');
   perform t.ok(public.api_prospects_dashboard('{}')->'months' = '[]'::jsonb and public.api_prospects_dashboard('{}')->'years' = '[]'::jsonb, 'M ทีมอื่นไม่เห็นยอดหรือปีของทีมนี้');
 

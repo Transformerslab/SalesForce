@@ -229,6 +229,15 @@ async function renderToday(){
 // ---------- ภาพรวม (Dashboard) ----------
 const fm=n=>Math.abs(n)>=1e6?(n/1e6).toLocaleString('en-US',{maximumFractionDigits:1})+'M':Math.abs(n)>=1e3?(n/1e3).toFixed(0)+'K':num(n);
 const thbM=n=>'฿'+fm(n);
+// กราฟ Pipeline และ EST รายเดือน (แท็บรายการทั้งหมด ใต้สรุปรายเดือน) ใช้ตัวกรองเดียวกับรายการ
+function chartsHTML(d){
+  const maxS=Math.max(1,...d.stages.map(s=>s.estPremium)), maxM=Math.max(1,...d.months.map(m=>m.estPremium));
+  const stageRows=d.stages.map(s=>`<div class="frow ${s.value===1?'s100':s.value===0?'s0':s.value<0?'sNA':''}"><div class="nm">${esc(s.label==='N/A'?'Non-active':s.label)}<small>${esc(s.stage)}</small></div><div><div class="bw"><i style="width:${Math.max(s.deals?2:0,s.estPremium/maxS*100)}%"></i></div></div><div class="vl"><b>${num(s.deals)}</b> ดีล<br><span class="hint">${fm(s.estPremium)}</span></div></div>`).join('');
+  const mName=m=>/^\d{4}-\d\d$/.test(m)?my(m):'ไม่ระบุ';
+  const monthCols=d.months.map(m=>`<div class="mc" title="${mName(m.month)}: EST ${num(m.estPremium)} · Won ${num(m.wonPremium)} · ${num(m.deals)} ดีล"><div class="v">${fm(m.estPremium)}</div><div class="bar2" style="height:${Math.max(2,m.estPremium/maxM*130)}px"><i style="height:${m.estPremium?Math.min(100,m.wonPremium/m.estPremium*100):0}%"></i></div><div class="m">${mName(m.month)}</div></div>`).join('');
+  return `<div class="dgrid"><div class="box"><h3>Pipeline ตามสถานะ</h3>${stageRows}<p class="note">แถบ = EST Premium ของแต่ละสถานะ · ตัวเลขขวา = จำนวนดีลและยอด EST</p></div>
+    <div class="box"><h3>EST Premium รายเดือน (ตาม Eff. Date)</h3><div class="mchart">${monthCols||'<div class="empty">ไม่มีข้อมูล</div>'}</div><div class="lg"><span>EST Premium</span><span class="w">ส่วนที่ Won แล้ว</span></div></div></div>`;
+}
 async function renderDash(){
   const v=$('#pview'); if(!v) return;
   const r=await api('/api/prospects/dashboard?'+new URLSearchParams({team:DT,effYear:DY,effMonth:DM})); if(r.status!==200){v.innerHTML=`<div class="box err">${esc(r.data?.error||'โหลดไม่สำเร็จ')}</div>`;return}
@@ -238,10 +247,6 @@ async function renderDash(){
     <div><label for="dYear">ปี (Eff. Date)</label><select id="dYear">${opt(years,DY,'ทุกปี')}</select></div>
     <div><label for="dMonth">เดือน (Eff. Date)</label><select id="dMonth">${opt(MTH.map((m,i)=>({value:i+1,label:m})),DM,'ทุกเดือน')}</select></div>
     ${effOn?'<button type="button" class="sec" id="dClr">ล้างตัวกรองวันที่</button>':''}</div>${effOn&&d.noEff?`<p class="note">ไม่รวม ${num(d.noEff)} เคสที่ยังไม่ใส่ Eff. Date</p>`:''}`;
-  const maxS=Math.max(1,...d.stages.map(s=>s.estPremium)), maxM=Math.max(1,...d.months.map(m=>m.estPremium));
-  const stageRows=d.stages.map(s=>`<div class="frow ${s.value===1?'s100':s.value===0?'s0':s.value<0?'sNA':''}"><div class="nm">${esc(s.label==='N/A'?'Non-active':s.label)}<small>${esc(s.stage)}</small></div><div><div class="bw"><i style="width:${Math.max(s.deals?2:0,s.estPremium/maxS*100)}%"></i></div></div><div class="vl"><b>${num(s.deals)}</b> ดีล<br><span class="hint">${fm(s.estPremium)}</span></div></div>`).join('');
-  const mName=m=>/^\d{4}-\d\d$/.test(m)?my(m):'ไม่ระบุ';
-  const monthCols=d.months.map(m=>`<div class="mc" title="${mName(m.month)}: EST ${num(m.estPremium)} · Won ${num(m.wonPremium)} · ${num(m.deals)} ดีล"><div class="v">${fm(m.estPremium)}</div><div class="bar2" style="height:${Math.max(2,m.estPremium/maxM*130)}px"><i style="height:${m.estPremium?Math.min(100,m.wonPremium/m.estPremium*100):0}%"></i></div><div class="m">${mName(m.month)}</div></div>`).join('');
   const bd=d.breakdown.length?`<div class="box"><h3>${d.by==='team'?'แยกตามทีม':'แยกตามเซลส์'}</h3><div class="tbl"><table><tr><th>${d.by==='team'?'Team':'Sales'}</th><th class="n">Deals</th><th class="n">EST Premium</th><th class="n">FC Premium</th><th class="n">FC Comm.</th><th class="n">Won</th><th class="n">Win rate</th><th class="n">เลยกำหนด</th></tr>`+
     d.breakdown.map(b=>`<tr><td>${esc(b.name)}</td><td class="n">${num(b.deals)}</td><td class="n">${num(b.estPremium)}</td><td class="n">${num(b.fcPremium)}</td><td class="n">${num(b.fcComm)}</td><td class="n">${num(b.won)}</td><td class="n">${b.winRate==null?'—':b.winRate+'%'}</td><td class="n">${b.overdue?`<span class="due over">${b.overdue}</span>`:'0'}</td></tr>`).join('')+`</table></div></div>`:'';
   v.innerHTML=`${filt}<div class="sumcards">
@@ -251,8 +256,6 @@ async function renderDash(){
     <div class="card"><div class="l">FC Comm.</div><div class="v" title="${thb(k.fcComm)}">${thbM(k.fcComm)}</div></div>
     <div class="card"><div class="l">Win rate</div><div class="v">${k.winRate==null?'—':k.winRate+'%'}</div><div class="csub">Won ${num(k.wonDeals)} / Lose ${num(k.loseDeals)}</div></div>
     <div class="card over act-card" data-gol="overdue"><div class="l">งานเลยกำหนด</div><div class="v">${num(k.overdue)}</div><div class="csub">แตะเพื่อดูรายการ</div></div></div>
-   <div class="dgrid"><div class="box"><h3>Pipeline ตามสถานะ</h3>${stageRows}<p class="note">แถบ = EST Premium ของแต่ละสถานะ · ตัวเลขขวา = จำนวนดีลและยอด EST</p></div>
-    <div class="box"><h3>EST Premium รายเดือน (ตาม Eff. Date)</h3><div class="mchart">${monthCols||'<div class="empty">ไม่มีข้อมูล</div>'}</div><div class="lg"><span>EST Premium</span><span class="w">ส่วนที่ Won แล้ว</span></div></div></div>
    ${bd}
    <p class="note">วิธีคิด: FC Premium = EST Premium × %Probability (Non-active นับ 0) และ FC Comm. = EST Comm. × %Probability — <b>คำนวณจากสูตรนี้เสมอ ไม่ใช้ค่า FC ที่พิมพ์ใน Excel</b> · Win rate = Won ÷ (Won + Lose) นับตามจำนวนดีล ไม่รวมดีลที่ยังเปิดอยู่และ Non-active</p>`;
   if($('#dTeam')) $('#dTeam').onchange=e=>{DT=e.target.value; renderDash()};
@@ -270,10 +273,13 @@ function renderProspectList(){
      <div><label>Status</label><select data-f="status">${opt(PM.statuses,F.status)}</select></div>
      <div><label>Products</label><select data-f="products">${opt(PM.productsAll||PM.products,F.products)}</select></div>
      ${salesSel}
+     <div><label for="fEffY">ปี (Eff. Date)</label><select id="fEffY" data-f="effYear">${opt(F.effYear==='All'?[]:[+F.effYear],F.effYear,'ทุกปี')}</select></div>
+     <div><label for="fEffM">เดือน (Eff. Date)</label><select id="fEffM" data-f="effMonth">${opt(MTH.map((m,i)=>({value:i+1,label:m})),F.effMonth,'ทุกเดือน')}</select></div>
      <div><label>ค้นหา (บริษัท/ผู้ติดต่อ/Tax ID/Remark)</label><input data-f="q" value="${esc(F.q)}" placeholder="พิมพ์เพื่อค้นหา"></div>
      <button class="sec" id="clr">ล้างตัวกรอง</button><span style="flex:1"></span>
      ${PM.canExport?'<button class="sec" id="exp">Export Excel</button>':''}<button class="act" id="add">+ เพิ่ม Prospect</button></div></div>
    <details class="box"><summary><b>สรุปรายเดือน</b> <span class="hint">(ตามตัวกรองทั้งหมด ยกเว้น Month)</span></summary><div id="monBody"></div></details>
+   <div id="pcharts"></div>
    <div class="box"><div class="prospect-table-head"><h3>รายการ Prospect</h3><label>คอลัมน์ที่แสดง<select id="density"><option value="compact">ติดตามงาน</option><option value="full">ทุกคอลัมน์</option></select></label></div><div class="tbl" id="ptblWrap"><table id="tbl"></table></div><div class="pcards" id="pcards"></div><div class="pager" id="pager"></div><div class="err" id="listErr"></div></div>`;
   const density = $('#density');
   density.value = prospectDensity;
@@ -287,7 +293,7 @@ function renderProspectList(){
   let tm; $('#filters').oninput=e=>{if(e.target.dataset.f==='q'){F.q=e.target.value;clearTimeout(tm);tm=setTimeout(()=>{page=1;loadP()},300)}};
   $('#clr').onclick=()=>{Object.assign(F,{team:'All',month:'All',prob:'All',status:'All',products:'All',sales:'All',q:'',due:'All',effYear:'All',effMonth:'All'});renderProspect()};
   $('#add').onclick=()=>openForm(null); $('#addM').onclick=()=>openForm(null);
-  if(matchMedia('(max-width:800px)').matches && F.team==='All' && F.month==='All' && F.prob==='All' && F.status==='All' && F.products==='All' && F.sales==='All' && !F.q) $('#fbox').classList.add('collapsed');
+  if(matchMedia('(max-width:800px)').matches && F.team==='All' && F.month==='All' && F.prob==='All' && F.status==='All' && F.products==='All' && F.sales==='All' && F.effYear==='All' && F.effMonth==='All' && !F.q) $('#fbox').classList.add('collapsed');
   $('#ftoggle').onclick=()=>$('#fbox').classList.toggle('collapsed');
   $('#dueBar').onclick=e=>{const b=e.target.closest('[data-due]'); if(!b) return; F.due=b.dataset.due; page=1; loadP()};
   if($('#exp')) $('#exp').onclick=async()=>{ const r=await fetch('/api/prospects/export.csv?'+qs(),{headers:H});
@@ -311,7 +317,17 @@ function nextCell(p){
   return h;
 }
 const qs=()=>new URLSearchParams({...F,sort,dir,page,pageSize:50}).toString();
-async function loadP(){
+let chartSeq=0;
+async function loadCharts(){
+  const n=++chartSeq, r=await api('/api/prospects/dashboard?'+new URLSearchParams(F)), box=$('#pcharts'); if(!box||n!==chartSeq) return;
+  if(r.status!==200){box.innerHTML=`<div class="box err">${esc(r.data?.error||'โหลดกราฟไม่สำเร็จ')}</div>`;return}
+  const d=r.data; box.innerHTML=chartsHTML(d);
+  const years=[...new Set([...(d.years||[]),...(F.effYear==='All'?[]:[+F.effYear])])].sort((a,b)=>a-b);
+  $('#fEffY').innerHTML=opt(years,F.effYear,'ทุกปี'); $('#fEffM').value=F.effMonth;
+}
+// keepCharts = เปลี่ยนแค่การเรียงหรือหน้า ข้อมูลในกราฟไม่เปลี่ยน
+async function loadP(keepCharts){
+  if(keepCharts!==true) loadCharts();
   const r=await api('/api/prospects?'+qs()); if(r.status!==200){$('#listErr').textContent='โหลดข้อมูลไม่สำเร็จ ('+r.status+')';return}
   const d=r.data;
   $('#scopeBadge').textContent='ขอบเขตข้อมูล: '+scopeText();
@@ -341,10 +357,10 @@ async function loadP(){
     <div class="pc-a">${p.canEdit?`<button class="sec" data-edit="${esc(p.id)}">แก้ไข</button>`:''}${p.canDelete?`<button class="sec" data-del="${esc(p.id)}">ลบ</button>`:''}</div></div>`).join(''):'<div class="box empty">ไม่พบรายการตามตัวกรอง</div>';
   const pages=Math.max(1,Math.ceil(d.total/d.pageSize));
   $('#pager').innerHTML=`<button class="sec" id="pv" ${page<=1?'disabled':''}>ก่อนหน้า</button> หน้า ${page}/${pages} <button class="sec" id="nx" ${page>=pages?'disabled':''}>ถัดไป</button>`;
-  $('#pv').onclick=()=>{page--;loadP()}; $('#nx').onclick=()=>{page++;loadP()};
+  $('#pv').onclick=()=>{page--;loadP(true)}; $('#nx').onclick=()=>{page++;loadP(true)};
   window._items=Object.fromEntries(d.items.map(p=>[p.id,p]));
   const listClick=async e=>{const t=e.target;
-    if(t.dataset.s){ if(sort===t.dataset.s) dir=dir==='asc'?'desc':'asc'; else{sort=t.dataset.s;dir='asc'} return loadP() }
+    if(t.dataset.s){ if(sort===t.dataset.s) dir=dir==='asc'?'desc':'asc'; else{sort=t.dataset.s;dir='asc'} return loadP(true) }
     if(t.dataset.edit) openForm(window._items[t.dataset.edit]);
     if(t.dataset.del && confirm('ลบรายการนี้?\n(Admin กู้คืนได้จากเมนู จัดการสิทธิ์ > ดีลที่ถูกลบ)')){const r=await api('/api/prospects/'+encodeURIComponent(t.dataset.del),'DELETE'); if(r.status===200) loadP(); else $('#listErr').textContent=r.data?.error||'ลบไม่สำเร็จ'}};
   $('#tbl').onclick=listClick; $('#pcards').onclick=listClick;

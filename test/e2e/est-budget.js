@@ -44,18 +44,28 @@ const F = n => `#fm [name=${n}]`, D = n => `#fm [data-dt=${n}]`;
       ok(db(`select probability || '|' || booking_date from public.prospects where id='${id}'`) === '1|2031-06-05', tag + ': บันทึก Won พร้อม Bookingdate');
       ok((await p.textContent(dev ? '#pcards' : '#tbl')).includes('05/06/2031'), tag + ': รายการแสดง Bookingdate');
       ok(await fits(p), tag + ': รายการไม่ล้นจอ');
+      // ---------- กราฟในแท็บรายการทั้งหมด (ใต้สรุปรายเดือน) ----------
+      const vis = async sel => { if (!(await p.isVisible(sel))) { await p.click('#ftoggle'); await wait(200); } };
+      const pick = async (sel, v) => { await vis(sel); await p.selectOption(sel, v); await wait(900); };
+      const pipe = () => p.$$eval('#pcharts .frow .vl b', e => e.reduce((a, x) => a + +x.textContent.replace(/,/g, ''), 0)), total = async () => +(await p.textContent('#scope')).match(/พบ (\d+)/)[1];
+      ok(await bars(p) === '05/2031=2K' && await pipe() === 1, tag + ': กราฟเปลี่ยนตามช่องค้นหา และอัปเดตหลังบันทึกเคส');
+      await vis('#clr'); await p.click('#clr'); await wait(1200);
+      ok(await p.evaluate(() => { const o = [...document.querySelectorAll('#pview > *')], a = o.findIndex(x => x.querySelector('#monBody')), b = o.findIndex(x => x.id === 'pcharts'), c = o.findIndex(x => x.querySelector('#ptblWrap')); return a >= 0 && b === a + 1 && c === b + 1; }), tag + ': กราฟอยู่ต่อจากสรุปรายเดือน ก่อนตารางรายการ');
+      ok((await p.textContent('#pcharts')).includes('Pipeline ตามสถานะ') && (await p.textContent('#pcharts')).includes('EST Premium รายเดือน') && (await bars(p)).split(',').length >= 2 && await pipe() === await total(), tag + ': แสดงทั้งสองกราฟ จำนวนดีลตรงกับรายการ');
+      ok(await fits(p), tag + ': รายการพร้อมกราฟไม่ล้นจอ'); await p.screenshot({ path: `${SHOT}/list-charts-${un}.png`, fullPage: true });
+      await pick('#filters [data-f="prob"]', '1'); ok(await pipe() === await total(), tag + ': กรอง Won กราฟตรงกับรายการ'); await pick('#filters [data-f="prob"]', 'All');
+      await pick('#fEffY', '2031'); await pick('#fEffM', '5');
+      ok(await bars(p) === '05/2031=2K' && await total() === 1 && await p.inputValue('#fEffY') === '2031' && await p.inputValue('#fEffM') === '5', tag + ': กรองปี 2031 เดือน พ.ค. ทั้งกราฟและรายการ');
+      ok((await p.textContent('#scope')).includes('เฉพาะ Eff. Date พ.ค. 2031'), tag + ': บอกช่วงที่กรองอยู่');
+      await p.click('#effClr'); await wait(1000); ok(!(await p.textContent('#scope')).includes('Eff. Date') && await p.inputValue('#fEffY') === 'All' && await p.inputValue('#fEffM') === 'All', tag + ': แสดงทุกช่วง ช่องตัวกรองกลับตาม');
       // ---------- ภาพรวม ----------
-      await ptab(p, 'dash'); ok((await p.textContent('#pview')).includes('EST Premium รายเดือน') && !(await p.textContent('#pview')).includes('FC Premium รายเดือน'), tag + ': กราฟเป็น EST Premium');
-      ok((await bars(p)).includes('05/2031=2K'), tag + ': แท่งเดือน 05/2031 = EST ที่เพิ่งบันทึก');
-      await p.screenshot({ path: `${SHOT}/dash-all-${un}.png`, fullPage: true });
+      await ptab(p, 'dash'); ok(!(await p.textContent('#pview')).includes('Pipeline ตามสถานะ') && !(await p.locator('.mchart').count()), tag + ': หน้าภาพรวมไม่มีกราฟแล้ว');
       await p.selectOption('#dYear', '2031'); await wait(700); await p.selectOption('#dMonth', '5'); await wait(700);
-      ok(await bars(p) === '05/2031=2K' && await p.inputValue('#dYear') === '2031' && await p.inputValue('#dMonth') === '5', tag + ': กรองปี 2031 เดือน พ.ค. เหลือแท่งเดียว');
-      ok((await p.textContent('.sumcards .card .v')) === '1', tag + ': การ์ดด้านบนใช้ตัวกรองเดียวกัน'); ok(await fits(p), tag + ': ภาพรวมไม่ล้นจอ');
+      ok((await p.textContent('.sumcards .card .v')) === '1', tag + ': การ์ดภาพรวมยังกรองปี/เดือนได้'); ok(await fits(p), tag + ': ภาพรวมไม่ล้นจอ');
       await p.screenshot({ path: `${SHOT}/dash-may-${un}.png`, fullPage: true });
-      await p.click('[data-gol="overdue"]'); await wait(1000);
-      ok((await p.textContent('#scope')).includes('เฉพาะ Eff. Date พ.ค. 2031'), tag + ': กดการ์ดงานเลยกำหนด รายการใช้ช่วงเดียวกันและบอกให้รู้');
-      await p.click('#effClr'); await wait(900); ok(!(await p.textContent('#scope')).includes('Eff. Date'), tag + ': แสดงทุกช่วง ล้างตัวกรองได้');
-      await ptab(p, 'dash'); await p.click('#dClr'); await wait(700); ok(await p.inputValue('#dYear') === 'All' && (await bars(p)).split(',').length >= 2, tag + ': ล้างตัวกรองวันที่');
+      await p.click('[data-gol="overdue"]'); await wait(1200);
+      ok((await p.textContent('#scope')).includes('เฉพาะ Eff. Date พ.ค. 2031') && await p.inputValue('#fEffM') === '5' && await pipe() === await total(), tag + ': กดการ์ดงานเลยกำหนด รายการและกราฟใช้ช่วงเดียวกัน');
+      await p.click('#effClr'); await wait(900); await ptab(p, 'dash'); await p.click('#dClr'); await wait(700); ok(await p.inputValue('#dYear') === 'All', tag + ': ล้างตัวกรองวันที่');
       // ---------- Budget ของตัวเอง ----------
       db("update public.profiles set modules='{budget,prospect}' where username='" + un + "'");
       await go(p, 'budget'); await p.waitForSelector('#fYear, #bres'); await wait(500);
