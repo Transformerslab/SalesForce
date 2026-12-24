@@ -48,7 +48,7 @@ begin
   -- Export: คอลัมน์ Reason Detail ถัดจาก Reason
   perform t.as_user('p11admin');
   s := public.api_prospects_export('{"team":"T11A"}')->>'csv'; hd := split_part(s, E'\r\n', 1);
-  perform t.ok(hd like '%,Next Date,Reason,Reason Detail,FC Prem,FC Comm.,Insurer', 'Export: หัวคอลัมน์ Reason Detail');
+  perform t.ok(hd like '%,Next Date,Reason,Reason Detail,FC Prem,FC Comm.,Insurer%', 'Export: หัวคอลัมน์ Reason Detail');
   perform t.ok(s like '%"อื่นๆ","ปิดสาขา",%', 'Export: ค่า Reason Detail');
 
   -- ลบแล้วกู้คืน รายละเอียดยังอยู่ / แถวในถังขยะก่อนอัปเดต (ไม่มีช่องนี้) กู้คืนได้

@@ -174,17 +174,17 @@ function enter(u){
 
 // ---------- Prospect Detail ----------
 let PM=null, page=1, sort='id', dir='asc';
-const F={team:'All',month:'All',prob:'All',status:'All',products:'All',sales:'All',q:'',due:'All'};
+const F={team:'All',month:'All',prob:'All',status:'All',products:'All',sales:'All',q:'',due:'All',effYear:'All',effMonth:'All'};
 let TODAY='';const addDays=n=>{const x=new Date();x.setDate(x.getDate()+n);return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')};
 const stageCls=p=>p<0?'sNA':'s'+Math.round(p*100);
 const stageOption=v=>v.value<0?"nonactive · พักติดตาม":v.label+" — "+v.stage;
 let prospectDensity="compact";
 const probLabel=p=>{const x=PM.probabilities.find(v=>Math.abs(v.value-p)<1e-9);return x?stageOption(x):p};
 const opt=(arr,cur,all='All')=>`<option value="All">${all}</option>`+arr.map(v=>{const val=typeof v==='object'?v.value:v,lab=typeof v==='object'?v.label:v;return `<option value="${esc(val)}" ${String(val)===String(cur)?'selected':''}>${esc(lab)}</option>`}).join('');
-let pTab=null, DT='All';
+let pTab=null, DT='All', DY='All', DM='All';   // ตัวกรองหน้าภาพรวม: ทีม / ปีและเดือนของ Eff. Date
 const refreshView=()=>({today:renderToday,dash:renderDash,list:loadP})[pTab]();
 // ชนิดคอลัมน์ของไฟล์ Export Prospect (คอลัมน์ที่ไม่ระบุ = Text รวมเบอร์โทร/เลขผู้เสียภาษี เพื่อไม่ให้เลข 0 นำหน้าหาย)
-const P_XCOLS={'Month':{t:'plain'},'Company (TH)':{t:'text',w:34},'Company (Eng)':{t:'text',w:30},'Address (TH)':{t:'text',w:30},'Address (Eng)':{t:'text',w:30},'Eff. Date':{t:'date'},'Member':{t:'int'},'EST Premium':{t:'money'},'Comm. %':{t:'pct'},'EST Comm.':{t:'money'},'Insurer - Quotations':{t:'text',w:22},'% Probability':{t:'pct0',w:14},'Stage':{t:'text',w:20},'Remark / Action':{t:'text',w:40},'Next Action':{t:'text',w:28},'Next Date':{t:'date'},'Reason':{t:'text',w:26},'Reason Detail':{t:'text',w:34},'FC Prem':{t:'money'},'FC Comm.':{t:'money'}};
+const P_XCOLS={'Month':{t:'plain'},'Company (TH)':{t:'text',w:34},'Company (Eng)':{t:'text',w:30},'Address (TH)':{t:'text',w:30},'Address (Eng)':{t:'text',w:30},'Eff. Date':{t:'date'},'Member':{t:'int'},'EST Premium':{t:'money'},'Comm. %':{t:'pct'},'EST Comm.':{t:'money'},'Insurer - Quotations':{t:'text',w:22},'% Probability':{t:'pct0',w:14},'Stage':{t:'text',w:20},'Remark / Action':{t:'text',w:40},'Next Action':{t:'text',w:28},'Next Date':{t:'date'},'Reason':{t:'text',w:26},'Reason Detail':{t:'text',w:34},'FC Prem':{t:'money'},'FC Comm.':{t:'money'},'Bookingdate':{t:'date'}};
 const xname=n=>{const d=new Date(),z=v=>String(v).padStart(2,'0'); return `${n}-${z(d.getDate())}-${z(d.getMonth()+1)}-${d.getFullYear()}.xlsx`};
 async function renderProspect(){
   const r=await api('/api/prospects/meta'); if(r.status!==200){$('#page').innerHTML=`<div class="box err">${esc(r.data?.error||'เปิดไม่ได้')}</div>`;return}
@@ -231,15 +231,20 @@ const fm=n=>Math.abs(n)>=1e6?(n/1e6).toLocaleString('en-US',{maximumFractionDigi
 const thbM=n=>'฿'+fm(n);
 async function renderDash(){
   const v=$('#pview'); if(!v) return;
-  const r=await api('/api/prospects/dashboard?team='+encodeURIComponent(DT)); if(r.status!==200){v.innerHTML=`<div class="box err">${esc(r.data?.error||'โหลดไม่สำเร็จ')}</div>`;return}
+  const r=await api('/api/prospects/dashboard?'+new URLSearchParams({team:DT,effYear:DY,effMonth:DM})); if(r.status!==200){v.innerHTML=`<div class="box err">${esc(r.data?.error||'โหลดไม่สำเร็จ')}</div>`;return}
   const d=r.data,k=d.kpi; $('#scopeBadge').textContent='ขอบเขตข้อมูล: '+scopeText()+(wide()&&DT!=='All'?` · ${DT}`:'');
-  const teamSel=wide()&&PM.teams.length>1?`<div class="filters" style="margin-bottom:14px"><div><label>Team</label><select id="dTeam">${opt(PM.teams,DT)}</select></div></div>`:'';
-  const maxS=Math.max(1,...d.stages.map(s=>s.estPremium)), maxM=Math.max(1,...d.months.map(m=>m.fcPremium));
+  const years=[...new Set([...(d.years||[]),...(DY==='All'?[]:[+DY])])].sort((a,b)=>a-b), effOn=DY!=='All'||DM!=='All';
+  const filt=`<div class="filters" id="dFilt" style="margin-bottom:14px">${wide()&&PM.teams.length>1?`<div><label for="dTeam">Team</label><select id="dTeam">${opt(PM.teams,DT)}</select></div>`:''}
+    <div><label for="dYear">ปี (Eff. Date)</label><select id="dYear">${opt(years,DY,'ทุกปี')}</select></div>
+    <div><label for="dMonth">เดือน (Eff. Date)</label><select id="dMonth">${opt(MTH.map((m,i)=>({value:i+1,label:m})),DM,'ทุกเดือน')}</select></div>
+    ${effOn?'<button type="button" class="sec" id="dClr">ล้างตัวกรองวันที่</button>':''}</div>${effOn&&d.noEff?`<p class="note">ไม่รวม ${num(d.noEff)} เคสที่ยังไม่ใส่ Eff. Date</p>`:''}`;
+  const maxS=Math.max(1,...d.stages.map(s=>s.estPremium)), maxM=Math.max(1,...d.months.map(m=>m.estPremium));
   const stageRows=d.stages.map(s=>`<div class="frow ${s.value===1?'s100':s.value===0?'s0':s.value<0?'sNA':''}"><div class="nm">${esc(s.label==='N/A'?'Non-active':s.label)}<small>${esc(s.stage)}</small></div><div><div class="bw"><i style="width:${Math.max(s.deals?2:0,s.estPremium/maxS*100)}%"></i></div></div><div class="vl"><b>${num(s.deals)}</b> ดีล<br><span class="hint">${fm(s.estPremium)}</span></div></div>`).join('');
-  const monthCols=d.months.map(m=>`<div class="mc" title="เดือน ${esc(m.month)}: FC ${num(m.fcPremium)} · EST ${num(m.estPremium)} · Won ${num(m.wonPremium)}"><div class="v">${fm(m.fcPremium)}</div><div class="bar2" style="height:${Math.max(2,m.fcPremium/maxM*130)}px"><i style="height:${m.fcPremium?Math.min(100,m.wonPremium/m.fcPremium*100):0}%"></i></div><div class="m">${esc(m.month)}</div></div>`).join('');
+  const mName=m=>/^\d{4}-\d\d$/.test(m)?my(m):'ไม่ระบุ';
+  const monthCols=d.months.map(m=>`<div class="mc" title="${mName(m.month)}: EST ${num(m.estPremium)} · Won ${num(m.wonPremium)} · ${num(m.deals)} ดีล"><div class="v">${fm(m.estPremium)}</div><div class="bar2" style="height:${Math.max(2,m.estPremium/maxM*130)}px"><i style="height:${m.estPremium?Math.min(100,m.wonPremium/m.estPremium*100):0}%"></i></div><div class="m">${mName(m.month)}</div></div>`).join('');
   const bd=d.breakdown.length?`<div class="box"><h3>${d.by==='team'?'แยกตามทีม':'แยกตามเซลส์'}</h3><div class="tbl"><table><tr><th>${d.by==='team'?'Team':'Sales'}</th><th class="n">Deals</th><th class="n">EST Premium</th><th class="n">FC Premium</th><th class="n">FC Comm.</th><th class="n">Won</th><th class="n">Win rate</th><th class="n">เลยกำหนด</th></tr>`+
     d.breakdown.map(b=>`<tr><td>${esc(b.name)}</td><td class="n">${num(b.deals)}</td><td class="n">${num(b.estPremium)}</td><td class="n">${num(b.fcPremium)}</td><td class="n">${num(b.fcComm)}</td><td class="n">${num(b.won)}</td><td class="n">${b.winRate==null?'—':b.winRate+'%'}</td><td class="n">${b.overdue?`<span class="due over">${b.overdue}</span>`:'0'}</td></tr>`).join('')+`</table></div></div>`:'';
-  v.innerHTML=`${teamSel}<div class="sumcards">
+  v.innerHTML=`${filt}<div class="sumcards">
     <div class="card"><div class="l">Deals ทั้งหมด</div><div class="v">${num(k.deals)}</div><div class="csub">กำลังดำเนินการ ${num(k.openDeals)} · Non-active ${num(k.nonActive)}</div></div>
     <div class="card"><div class="l">EST Premium</div><div class="v" title="${thb(k.estPremium)}">${thbM(k.estPremium)}</div></div>
     <div class="card"><div class="l">FC Premium</div><div class="v" title="${thb(k.fcPremium)}">${thbM(k.fcPremium)}</div><div class="csub">Won ${fm(k.wonPremium)} + Pipeline ถ่วงน้ำหนัก ${fm(k.openFcPremium)}</div></div>
@@ -247,11 +252,13 @@ async function renderDash(){
     <div class="card"><div class="l">Win rate</div><div class="v">${k.winRate==null?'—':k.winRate+'%'}</div><div class="csub">Won ${num(k.wonDeals)} / Lose ${num(k.loseDeals)}</div></div>
     <div class="card over act-card" data-gol="overdue"><div class="l">งานเลยกำหนด</div><div class="v">${num(k.overdue)}</div><div class="csub">แตะเพื่อดูรายการ</div></div></div>
    <div class="dgrid"><div class="box"><h3>Pipeline ตามสถานะ</h3>${stageRows}<p class="note">แถบ = EST Premium ของแต่ละสถานะ · ตัวเลขขวา = จำนวนดีลและยอด EST</p></div>
-    <div class="box"><h3>FC Premium รายเดือน</h3><div class="mchart">${monthCols||'<div class="empty">ไม่มีข้อมูล</div>'}</div><div class="lg"><span>FC Premium</span><span class="w">ส่วนที่ Won แล้ว</span></div></div></div>
+    <div class="box"><h3>EST Premium รายเดือน (ตาม Eff. Date)</h3><div class="mchart">${monthCols||'<div class="empty">ไม่มีข้อมูล</div>'}</div><div class="lg"><span>EST Premium</span><span class="w">ส่วนที่ Won แล้ว</span></div></div></div>
    ${bd}
    <p class="note">วิธีคิด: FC Premium = EST Premium × %Probability (Non-active นับ 0) และ FC Comm. = EST Comm. × %Probability — <b>คำนวณจากสูตรนี้เสมอ ไม่ใช้ค่า FC ที่พิมพ์ใน Excel</b> · Win rate = Won ÷ (Won + Lose) นับตามจำนวนดีล ไม่รวมดีลที่ยังเปิดอยู่และ Non-active</p>`;
   if($('#dTeam')) $('#dTeam').onchange=e=>{DT=e.target.value; renderDash()};
-  v.onclick=e=>{const c=e.target.closest('[data-gol]'); if(c){F.due=c.dataset.gol; if(wide()&&DT!=='All') F.team=DT; pTab='list'; renderProspect()}};
+  $('#dYear').onchange=e=>{DY=e.target.value; renderDash()}; $('#dMonth').onchange=e=>{DM=e.target.value; renderDash()};
+  if($('#dClr')) $('#dClr').onclick=()=>{DY=DM='All'; renderDash()};
+  v.onclick=e=>{const c=e.target.closest('[data-gol]'); if(c){F.due=c.dataset.gol; F.effYear=DY; F.effMonth=DM; if(wide()&&DT!=='All') F.team=DT; pTab='list'; renderProspect()}};
 }
 function renderProspectList(){
   const teamSel = PM.teams.length>1 ? `<div><label>Team</label><select data-f="team">${opt(PM.teams,F.team)}</select></div>` : `<div><label>Team</label><select disabled><option>${esc(PM.teams[0])}</option></select></div>`;
@@ -278,7 +285,7 @@ function renderProspectList(){
   density.onchange = setColumns;
   $('#filters').onchange=e=>{const k=e.target.dataset.f; if(!k) return; F[k]=e.target.value; if(k==='team'){F.sales='All'; const s=document.querySelector('[data-f="sales"]'); if(s) s.innerHTML=opt(PM.sales.filter(x=>F.team==='All'||x.team===F.team).map(x=>x.name),'All')} page=1; loadP()};
   let tm; $('#filters').oninput=e=>{if(e.target.dataset.f==='q'){F.q=e.target.value;clearTimeout(tm);tm=setTimeout(()=>{page=1;loadP()},300)}};
-  $('#clr').onclick=()=>{Object.assign(F,{team:'All',month:'All',prob:'All',status:'All',products:'All',sales:'All',q:'',due:'All'});renderProspect()};
+  $('#clr').onclick=()=>{Object.assign(F,{team:'All',month:'All',prob:'All',status:'All',products:'All',sales:'All',q:'',due:'All',effYear:'All',effMonth:'All'});renderProspect()};
   $('#add').onclick=()=>openForm(null); $('#addM').onclick=()=>openForm(null);
   if(matchMedia('(max-width:800px)').matches && F.team==='All' && F.month==='All' && F.prob==='All' && F.status==='All' && F.products==='All' && F.sales==='All' && !F.q) $('#fbox').classList.add('collapsed');
   $('#ftoggle').onclick=()=>$('#fbox').classList.toggle('collapsed');
@@ -289,6 +296,7 @@ function renderProspectList(){
     await SFXlsxOut.download(xname('prospects'),[{name:'Prospect',cols:hd.map(h=>({h,...(P_XCOLS[h]||{t:'text'})})),rows}])};
   loadP();
 }
+const bookCell=p=>p.probability!==1?'':p.bookingDate?esc(dmy(p.bookingDate)):'<span class="due none">ยังไม่ใส่</span>';
 function nextCell(p){
   let h='';
   if(p.tracked){
@@ -307,24 +315,26 @@ async function loadP(){
   const r=await api('/api/prospects?'+qs()); if(r.status!==200){$('#listErr').textContent='โหลดข้อมูลไม่สำเร็จ ('+r.status+')';return}
   const d=r.data;
   $('#scopeBadge').textContent='ขอบเขตข้อมูล: '+scopeText();
-  $('#scope').textContent=`พบ ${d.total} รายการตามตัวกรอง`;
+  const effT=[F.effMonth!=='All'?MTH[F.effMonth-1]:'',F.effYear!=='All'?F.effYear:''].filter(Boolean).join(' ');
+  $('#scope').innerHTML=`พบ ${d.total} รายการตามตัวกรอง${effT?` · เฉพาะ Eff. Date ${esc(effT)} <button type="button" class="sec" id="effClr">แสดงทุกช่วง</button>`:''}`;
+  if(effT) $('#effClr').onclick=()=>{F.effYear=F.effMonth='All'; page=1; loadP()};
   TODAY=d.today; const du=d.due;
   $('#dueBar').innerHTML='<span>งานที่ต้องติดตาม:</span>'+[['All','ทั้งหมด',null,''],['overdue','เลยกำหนด',du.overdue,'over'],['today','ถึงกำหนดวันนี้',du.today,'today'],['week','ภายใน 7 วัน',du.week,''],['nodate','ยังไม่ตั้งวันติดตาม',du.nodate,'']]
     .map(([k,l,n,c])=>`<button class="chipb ${F.due===k?'on':''} ${c}" data-due="${k}">${l}${n==null?'':` <b>${n}</b>`}</button>`).join('');
   $('#kpi').innerHTML=[['Deals',num(d.kpi.deals)+(d.kpi.nonActive?` <span class="hint">(Non-active ${d.kpi.nonActive})</span>`:'')],['EST Premium',thb(d.kpi.estPremium)],['FC Premium (ถ่วงน้ำหนัก %)',thb(d.kpi.fcPremium)],['FC Comm.',thb(d.kpi.fcComm)]].map(k=>`<div class="card"><div class="l">${k[0]}</div><div class="v">${k[1]}</div></div>`).join('');
   $('#monBody').innerHTML='<table><tr><th>Month</th><th class="n">Deals</th><th class="n">EST Premium</th><th class="n">FC Premium</th><th class="n">FC Comm.</th></tr>'+d.monthly.filter(m=>m.deals>0).map(m=>`<tr><td>${esc(m.month)}</td><td class="n">${num(m.deals)}</td><td class="n">${num(m.estPremium)}</td><td class="n">${num(m.fcPremium)}</td><td class="n">${num(m.fcComm)}</td></tr>`).join('')+'</table>';
   const th=(k,l,cls='')=>`<th class="${cls}" ${k?`data-s="${k}" style="cursor:pointer"`:''}>${l}${sort===k?(dir==='asc'?' ▲':' ▼'):''}</th>`;
-  $('#tbl').innerHTML=`<tr>${th('team','Team')}<th>Month</th>${th('company','Company (TH / Eng)')}<th>Business Type</th><th>Contact Person</th><th>Tel</th><th>Mobile</th><th>Tax ID</th><th>Address</th><th>Products</th><th>Status</th><th>Sales</th><th>Eff. Date</th><th class="n">Member</th>${th('estPremium','EST Premium','n')}<th class="n">Comm.%</th><th class="n">EST Comm.</th><th>Insurer - Quotations</th>${th('probability','% Probability')}<th>Remark / Action</th>${th('nextDate','ติดตามถัดไป')}<th class="n fc">FC Prem</th><th class="n fc">FC Comm.</th><th>Insurer</th><th></th></tr>`+
+  $('#tbl').innerHTML=`<tr>${th('team','Team')}<th>Month</th>${th('company','Company (TH / Eng)')}<th>Business Type</th><th>Contact Person</th><th>Tel</th><th>Mobile</th><th>Tax ID</th><th>Address</th><th>Products</th><th>Status</th><th>Sales</th><th>Eff. Date</th><th class="n">Member</th>${th('estPremium','EST Premium','n')}<th class="n">Comm.%</th><th class="n">EST Comm.</th><th>Insurer - Quotations</th>${th('probability','% Probability')}<th>Remark / Action</th>${th('nextDate','ติดตามถัดไป')}<th class="n fc">FC Prem</th><th class="n fc">FC Comm.</th><th>Insurer</th><th>Bookingdate</th><th></th></tr>`+
    (d.items.length?d.items.map(p=>`<tr><td>${esc(p.team)}</td><td>${esc(p.month)}</td><td class="co" title="${esc(p.company+(p.companyEn?' / '+p.companyEn:''))}">${esc(p.company)}${p.companyEn?`<div class="nxa">${esc(p.companyEn)}</div>`:''}</td>
      <td class="co" title="${esc(p.businessType)}">${esc(p.businessType)}</td><td>${esc(p.contactTh)}${p.contactEn?`<div class="nxa">${esc(p.contactEn)}</div>`:''}</td><td>${esc(p.tel)}</td><td>${esc(p.mobile)}</td><td>${esc(p.taxId)}</td>
      <td class="co" title="${esc([p.addressTh,p.addressEn].filter(Boolean).join('\n'))}">${esc(p.addressTh)}${p.addressEn?`<div class="nxa">${esc(p.addressEn)}</div>`:''}</td><td>${esc(p.products)}</td><td>${esc(p.status)}</td><td>${esc(p.sales)}</td><td>${esc(dmy(p.effDate))}</td><td class="n">${num(p.members)}</td>
      <td class="n">${num(p.estPremium)}</td><td class="n">${(p.commPct*100).toFixed(1)}%</td><td class="n">${num(p.estComm)}</td><td>${esc((p.insurerQuot||[]).join(' / '))}</td>
      <td>${p.canEdit?`<select data-prob="${esc(p.id)}" class="tag ${stageCls(p.probability)}">${PM.probabilities.map(v=>`<option value="${v.value}" ${v.value===p.probability?'selected':''}>${esc(stageOption(v))}</option>`).join('')}</select>`:`<span class="tag ${stageCls(p.probability)}">${esc(probLabel(p.probability))}</span>`}</td>
-     <td class="co" title="${esc(p.remark)}">${esc(p.remark)}</td><td>${nextCell(p)}</td><td class="n fc">${num(p.fcPrem)}</td><td class="n fc">${num(p.fcComm)}</td><td>${esc(p.insurer||'')}</td>
-     <td>${p.canEdit?`<button class="sec" data-edit="${esc(p.id)}">แก้ไข</button>`:''}${p.canDelete?` <button class="sec" data-del="${esc(p.id)}">ลบ</button>`:''}</td></tr>`).join(''):'<tr><td colspan="25" class="hint">ไม่พบรายการตามตัวกรอง</td></tr>');
+     <td class="co" title="${esc(p.remark)}">${esc(p.remark)}</td><td>${nextCell(p)}</td><td class="n fc">${num(p.fcPrem)}</td><td class="n fc">${num(p.fcComm)}</td><td>${esc(p.insurer||'')}</td><td>${bookCell(p)}</td>
+     <td>${p.canEdit?`<button class="sec" data-edit="${esc(p.id)}">แก้ไข</button>`:''}${p.canDelete?` <button class="sec" data-del="${esc(p.id)}">ลบ</button>`:''}</td></tr>`).join(''):'<tr><td colspan="26" class="hint">ไม่พบรายการตามตัวกรอง</td></tr>');
   $('#pcards').innerHTML=d.items.length?d.items.map(p=>`<div class="pc"><div class="pc-h"><b>${esc(p.company)}</b><span class="hint">${esc(p.team)}${!isSales(me.role)?' · '+esc(p.sales):''}</span></div>
     ${p.companyEn?`<div class="pc-m">${esc(p.companyEn)}</div>`:''}
-    <div class="pc-m">${esc(p.products)} · ${esc(p.status)}${p.month?' · เดือน '+esc(p.month):''}${p.businessType?'<br>ธุรกิจ: '+esc(p.businessType):''}<br>EST ${thb(p.estPremium)} · FC ${thb(p.fcPrem)}</div>
+    <div class="pc-m">${esc(p.products)} · ${esc(p.status)}${p.month?' · เดือน '+esc(p.month):''}${p.businessType?'<br>ธุรกิจ: '+esc(p.businessType):''}<br>EST ${thb(p.estPremium)} · FC ${thb(p.fcPrem)}${p.probability===1?'<br>Bookingdate: '+bookCell(p):''}</div>
     ${(p.contactTh||p.contactEn||p.tel||p.mobile||p.taxId||p.addressTh||p.addressEn)?`<div class="pc-m">${[p.contactTh,p.contactEn].filter(Boolean).length?'ผู้ติดต่อ: '+esc([p.contactTh,p.contactEn].filter(Boolean).join(' / '))+'<br>':''}${p.tel?'Tel: <a href="tel:'+esc(p.tel)+'">'+esc(p.tel)+'</a>':''}${p.tel&&p.mobile?' · ':''}${p.mobile?'Mobile: <a href="tel:'+esc(p.mobile)+'">'+esc(p.mobile)+'</a>':''}${(p.tel||p.mobile)&&p.taxId?'<br>':''}${p.taxId?'Tax ID: '+esc(p.taxId):''}${p.addressTh||p.addressEn?'<br>ที่อยู่: '+esc([p.addressTh,p.addressEn].filter(Boolean).join(' / ')):''}</div>`:''}
     <div class="pc-s">${p.canEdit?`<select data-prob="${esc(p.id)}" class="tag ${stageCls(p.probability)}">${PM.probabilities.map(v=>`<option value="${v.value}" ${v.value===p.probability?'selected':''}>${esc(stageOption(v))}</option>`).join('')}</select>`:`<span class="tag ${stageCls(p.probability)}">${esc(probLabel(p.probability))}</span>`}${nextCell(p)}</div>
     ${p.remark?`<div class="pc-m">“${esc(p.remark)}”</div>`:''}
@@ -339,7 +349,7 @@ async function loadP(){
     if(t.dataset.del && confirm('ลบรายการนี้?\n(Admin กู้คืนได้จากเมนู จัดการสิทธิ์ > ดีลที่ถูกลบ)')){const r=await api('/api/prospects/'+encodeURIComponent(t.dataset.del),'DELETE'); if(r.status===200) loadP(); else $('#listErr').textContent=r.data?.error||'ลบไม่สำเร็จ'}};
   $('#tbl').onclick=listClick; $('#pcards').onclick=listClick;
   const listChange=async e=>{const id=e.target.dataset.prob; if(!id) return; const p=window._items[id]; const np=parseFloat(e.target.value); const resetSel=()=>{e.target.value=String(p.probability)};
-    if(np===1 && !p.insurer){ resetSel(); openForm({...p,probability:1},'เลือก Insurer ที่ปิดการขายก่อนบันทึกสถานะ Won'); return }
+    if(np===1){ resetSel(); openForm({...p,probability:1},'ใส่ Bookingdate และเลือก Insurer ที่ปิดการขาย แล้วกดบันทึก เพื่อเปลี่ยนสถานะเป็น Won'); return }
     if(np===0||np<0){ resetSel(); openForm({...p,probability:np,reason:'',reasonNote:''},np===0?'เลือกเหตุผลที่แพ้ (Lose) ก่อนบันทึก':'เลือกเหตุผลที่พักไว้ (Non-active) ก่อนบันทึก'); return }
     const r=await api('/api/prospects/'+encodeURIComponent(id),'PUT',{...p,probability:np,updatedAt:p.updatedAt??'',nextDate:(np>0&&np<1&&!p.nextDate)?addDays(7):p.nextDate}); if(r.status===200) loadP(); else {$('#listErr').textContent=r.data?.error||'บันทึกไม่สำเร็จ'; loadP()}};
   $('#tbl').onchange=listChange; $('#pcards').onchange=listChange;
@@ -370,7 +380,7 @@ function dupPopup(list,block,entered){
 }
 const OTHER='อื่นๆ';   // เหตุผลที่ต้องพิมพ์รายละเอียด (ฐานข้อมูลบังคับซ้ำใน _p_parse)
 function openForm(p,notice){
-  const isNew=!p; const d=p||{team:wide()?PM.teams[0]:me.team,month:'',company:'',products:PM.products[0],status:PM.statuses[0],sales:isSales(me.role)?me.name:'',effDate:'',members:0,estPremium:0,commPct:0.07,insurerQuot:[],probability:0.25,remark:'',insurer:'',nextAction:'',nextDate:addDays(7),reason:'',reasonNote:'',history:[]};
+  const isNew=!p; const d=p||{team:wide()?PM.teams[0]:me.team,month:'',company:'',products:PM.products[0],status:PM.statuses[0],sales:isSales(me.role)?me.name:'',effDate:'',members:0,estPremium:0,commPct:0.07,insurerQuot:[],probability:0.25,remark:'',insurer:'',nextAction:'',nextDate:addDays(7),reason:'',reasonNote:'',bookingDate:'',history:[]};
   const salesOpts=t=>PM.sales.filter(s=>s.team===t).map(s=>s.name);
   if(!d.sales) d.sales=salesOpts(d.team)[0]||'';
   const hist=(d.history||[]);
@@ -407,6 +417,7 @@ function openForm(p,notice){
     <div class="f two" id="nextBox"><label>งานที่ต้องทำต่อ (Next action)</label><input name="nextAction" maxlength="200" placeholder="เช่น โทรติดตามใบเสนอราคา" value="${esc(d.nextAction)}"></div>
     <div class="f" id="nextDateBox"><label id="nextDateLabel">วันติดตามครั้งถัดไป</label>${dateBox('nextDate',d.nextDate,'วันติดตาม')}</div>
     <div class="f hide" id="insBox"><label>Insurer ที่ปิดการขาย *</label><select name="insurer"><option value="">—</option>${withCur(PM.insurers,d.insurer,d.insurerQuot||[]).map(i=>`<option ${i===d.insurer?'selected':''}>${esc(i)}</option>`).join('')}</select></div>
+    <div class="f hide" id="bookBox"><label>Bookingdate *</label>${dateBox('bookingDate',d.bookingDate||'','Bookingdate')}</div>
     <div class="f full"><label>Remark / Action</label><textarea name="remark" rows="2" maxlength="1000">${esc(d.remark)}</textarea>${isNew?'':'<span class="hint">ทุกครั้งที่แก้ข้อความแล้วกดบันทึก ระบบเก็บข้อความเดิมไว้ ดูย้อนหลังตามวันที่ได้จากปฏิทิน หรือดูทั้งหมดที่ History Remark ด้านล่าง</span>'}</div>
     ${isNew?'':'<div class="full rcal" id="rcal"><b>Remark ย้อนหลัง</b> <span class="hint">กำลังโหลด…</span></div>'}
     <details class="more"><summary>ข้อมูลเพิ่มเติม (ไม่บังคับ)</summary><div class="grid">
@@ -426,10 +437,11 @@ function openForm(p,notice){
     $('#noteBox').classList.toggle('hide',!needReason||fm.reason.value!==OTHER);
     $('#nextBox').classList.toggle('hide',!tracked); $('#nextDateBox').classList.toggle('hide',!tracked);
     $('#nextDateLabel').textContent=pr<0?'วันทบทวน (กลับมาดูอีกครั้ง)':'วันติดตามครั้งถัดไป';
-    $('#insBox').classList.toggle('hide',pr!==1)};
+    $('#insBox').classList.toggle('hide',pr!==1); $('#bookBox').classList.toggle('hide',pr!==1)};
   fm.oninput=fm.onchange=recalc; fillReason(d.probability); recalc();
   fm.probability.addEventListener('change',()=>{const pr=+fm.probability.value; if(pr===0||pr<0){fm.reason.value='';fillReason(pr)}
     if(pr===0||pr===1) setDate(fm,'nextDate',fm.nextDate.value);   // ช่องถูกซ่อน: ทิ้งข้อความวันที่ที่พิมพ์ค้าง ไม่ให้กันการบันทึก
+    if(pr!==1) setDate(fm,'bookingDate',fm.bookingDate.value);
     if(pr!==0&&pr!==1&&!fm.nextDate.value) setDate(fm,'nextDate',addDays(7)); prevProb=pr; recalc()});
   if(fm.team) fm.team.onchange=()=>{$('#salesSel').innerHTML=salesOpts(fm.team.value).map(s=>`<option>${esc(s)}</option>`).join('')};
   wireDates(fm,(name,v)=>{if(name==='effDate'&&!fm.month.value) fm.month.value=String(+v.slice(5,7))});
@@ -440,7 +452,8 @@ function openForm(p,notice){
     if(!fm.reportValidity()) return;
     if((pr===0||pr<0)&&!fm.reason.value){$('#fe').textContent='กรุณาเลือกเหตุผล'; alertBox('ยังบันทึกไม่ได้','กรุณาเลือกเหตุผลที่'+(pr===0?'แพ้ (Lose)':'พักไว้ (Non-active)')+' ก่อนบันทึก',fm.reason); return}
     if((pr===0||pr<0)&&fm.reason.value===OTHER&&!fm.reasonNote.value.trim()){$('#fe').textContent='กรุณาระบุเหตุผล (อื่นๆ)'; alertBox('กรุณาใส่เหตุผล','เลือกเหตุผล "อื่นๆ" ต้องระบุด้วยว่าคืออะไร จึงจะบันทึกได้',fm.reasonNote); return}
-    if(pr===1&&!fm.insurer.value){$('#fe').textContent='เมื่อเลือก 100% (Won) ต้องเลือก Insurer ที่ปิดการขาย'; return}
+    if(pr===1&&!fm.insurer.value){$('#fe').textContent='เมื่อเลือก 100% (Won) ต้องเลือก Insurer ที่ปิดการขาย'; alertBox('ยังบันทึกไม่ได้','เปลี่ยนเป็น Won ต้องเลือก Insurer ที่ปิดการขายก่อนบันทึก',fm.insurer); return}
+    if(pr===1&&!fm.bookingDate.value){$('#fe').textContent='เมื่อเลือก 100% (Won) ต้องใส่ Bookingdate'; alertBox('กรุณาใส่ Bookingdate','เปลี่ยนเป็น Won ต้องใส่ Bookingdate (วัน/เดือน/ปี) จึงจะบันทึกได้',fm.querySelector('[data-dt=bookingDate]')); return}
     let confirmDup=false;
     const idCh=isNew||fm.company.value.trim()!==(d.company||'')||fm.companyEn.value.trim()!==(d.companyEn||'')||fm.taxId.value.trim()!==(d.taxId||'');
     if(idCh){ const qd=new URLSearchParams({company:fm.company.value,companyEn:fm.companyEn.value,taxId:fm.taxId.value,exclude:isNew?'':d.id,team:fm.team?.value??d.team});
@@ -450,7 +463,7 @@ function openForm(p,notice){
       contactTh:fm.contactTh.value,contactEn:fm.contactEn.value,tel:fm.tel.value,mobile:fm.mobile.value,taxId:fm.taxId.value,effDate:fm.effDate.value,products:fm.products.value,status:fm.status.value,
       members:+fm.members.value||0,estPremium:+fm.estPremium.value||0,commPct:(+fm.commPct.value||0)/100,probability:pr,
       insurerQuot:[...fm.querySelectorAll('[name=iq]:checked')].map(x=>x.value),insurer:fm.insurer.value,remark:fm.remark.value,
-      nextAction:fm.nextAction.value,nextDate:fm.nextDate.value,reason:(pr===0||pr<0)?fm.reason.value:null,reasonNote:(pr===0||pr<0)&&fm.reason.value===OTHER?fm.reasonNote.value:''};
+      nextAction:fm.nextAction.value,nextDate:fm.nextDate.value,reason:(pr===0||pr<0)?fm.reason.value:null,reasonNote:(pr===0||pr<0)&&fm.reason.value===OTHER?fm.reasonNote.value:'',bookingDate:pr===1?fm.bookingDate.value:''};
     if(!isNew) body.updatedAt=d.updatedAt??'';
     body.confirmDup=confirmDup;
     const send=()=>isNew?api('/api/prospects','POST',body):api('/api/prospects/'+encodeURIComponent(d.id),'PUT',body);
@@ -568,7 +581,7 @@ async function bDash(){
   $('#bbody').innerHTML=filterBar()+'<div id="bres" class="tgt-panel">กำลังโหลด…</div>'; bindFilter(bDash);
   const d=await perf(); if(!d) return; const k=d[BF.kind],kn=KIND[BF.kind];
   const note=!d.hasData?`<div class="tgt-banner">ยังไม่มีการบันทึกยอดจริงในช่วงนี้ (No Data) — ตัวเลข Actual แสดงเป็น 0 แต่ไม่ได้หมายถึงยอดขาย 0 บาท</div>`:'';
-  const noTgt=k.budget<=0?`<div class="tgt-banner">${d.scope==='self'?'ยังไม่มีเป้ารายบุคคลของคุณ (M ของทีมเป็นผู้ตั้ง)':'ไม่มีเป้าในช่วง/ตัวกรองนี้'} — Achievement แสดงเป็น "-"</div>`:'';
+  const noTgt=k.budget<=0?`<div class="tgt-banner">${d.scope==='self'?'ยังไม่มีเป้าของคุณในช่วงนี้ (ไม่มีเคสที่ Effective ในช่วงนี้ และหัวหน้ายังไม่ได้ตั้งยอด)':'ไม่มีเป้าในช่วง/ตัวกรองนี้'} — Achievement แสดงเป็น "-"</div>`:'';
   const st=StatusLike(k.ach,k.budget>0,d.hasData);
   let h=`<div class="tgt-sub">${periodText(d)} · ${kn}${BF.biz!=='All'?' · '+BF.biz:''}${BF.product!=='All'?' · '+esc(BF.product):''}${(d.scope==='company'||d.scope==='group')&&BF.team!=='All'?` · ทีม ${esc(BF.team)} <button type="button" class="sec" id="allT">ดูทุกทีม</button>`:''}</div>${note}${noTgt}
    <div class="tgt-grid">${kpi('เป้า'+(d.period==='month'?'เดือนนี้':'ช่วงที่เลือก'),'฿'+bn(k.budget),`เป้าทั้งปี ฿${bn(k.annualBudget)}`,bn(k.budget))}
@@ -629,7 +642,7 @@ async function bPerf(){
   if(d.teams.length) h+=`<div class="tgt-panel"><h2>รายทีม</h2><div class="tgt-scroll"><table><thead><tr><th>Team</th><th>Division</th><th>เป้า</th><th>ยอดจริง</th><th>Achievement</th><th>ยังขาด</th><th>สถานะ</th><th>อัปเดตล่าสุด</th></tr></thead><tbody>${d.teams.map(t=>{const b=kind==='prem'?t.budgetPrem:t.budgetComm,a=kind==='prem'?t.actualPrem:t.actualComm,ac=kind==='prem'?t.achPrem:t.achComm;return `<tr><td><b>${esc(t.team)}</b></td><td>${esc(t.division)}</td><td>${bz(b)}</td><td>${t.hasData?bn(a):'-'}</td><td>${bp(ac)}</td><td>${b>0?bn(Math.max(b-a,0)):'-'}</td><td>${chip(StatusLike(ac,b>0,t.hasData))}</td><td>${esc((t.lastUpdated||'').slice(0,16)||'-')}</td></tr>`}).join('')}</tbody></table></div></div>`;
   h+=`<div class="tgt-panel"><div class="tgt-tool"><h2>รายบุคคล</h2><div class="tgt-tool"><input id="pq" type="search" placeholder="ค้นหาชื่อ/ทีม" aria-label="ค้นหา" value="${esc(PS.q)}">${me.canExport?'<button type="button" class="sec" id="pExp">Export Excel</button>':''}</div></div>
    <div class="tgt-scroll"><table><thead id="pth"></thead><tbody id="ptb"></tbody></table></div>
-   <p class="tgt-note">Achievement % = ยอดจริง ÷ เป้ารายบุคคล · % ต่อเป้าทีม = ยอดจริงรายบุคคล ÷ เป้าทีม · % ของยอดทีม = ยอดจริงรายบุคคล ÷ ยอดจริงรวมทีม (คนละฐานคำนวณ) · ไม่มีเป้ารายบุคคล = No Target, ยังไม่บันทึกยอด = No Data (ไม่นับเป็น Critical)</p></div>`;
+   <p class="tgt-note">Achievement % = ยอดจริง ÷ เป้ารายบุคคล (ยอดที่หัวหน้าตั้ง หรือ EST ตาม Eff. Date ถ้าไม่ได้ตั้ง) · % ต่อเป้าทีม = ยอดจริงรายบุคคล ÷ เป้าทีม · % ของยอดทีม = ยอดจริงรายบุคคล ÷ ยอดจริงรวมทีม (คนละฐานคำนวณ) · ไม่มีเป้ารายบุคคล = No Target, ยังไม่บันทึกยอด = No Data (ไม่นับเป็น Critical)</p></div>`;
   $('#bres').outerHTML=`<div id="bres">${h}</div>`; draw();
   $('#pth').onclick=e=>{const t=e.target.closest('[data-s]'); if(!t) return; if(PS.col===t.dataset.s) PS.dir*=-1; else {PS.col=t.dataset.s;PS.dir=1} draw()};
   $('#pq').oninput=e=>{PS.q=e.target.value; draw()};
@@ -668,7 +681,7 @@ function pasteInto(e){
   toast(`วางข้อมูลแล้ว ${n} ช่อง — ตรวจสอบแล้วกด "บันทึกทั้งหมด"`);
 }
 function recalc(tb){
-  const cols=+tb.dataset.cols; const val=t=>{const v=pn(t.value); return v==null||isNaN(v)?0:v};
+  const cols=+tb.dataset.cols; const val=t=>{const v=pn(t.value); return v==null||isNaN(v)||v===0?+(t.dataset.est||0):v};   // ช่องว่างของเป้ารายบุคคล = EST อัตโนมัติ
   const sums={}; const rowsBy={};
   tb.querySelectorAll('tr[data-row]').forEach(tr=>{const vs=[...tr.querySelectorAll('.tgt-in[data-m]')].filter(x=>+x.dataset.m<cols).map(val); const tot=vs.reduce((a,b)=>a+b,0); const c=tr.querySelector('.rt'); if(c) c.textContent=bz(tot);
     (rowsBy[tr.dataset.sec]??=[]).push(vs.concat([tot]));});
@@ -682,7 +695,7 @@ function sheetHTML(kind,secs,o){
   const head=`<thead><tr><th>${o.first||'Team'}</th>${MTH.map(m=>`<th>${m}</th>`).join('')}<th>Total</th></tr></thead>`;
   let body='';
   secs.forEach(s=>{
-    body+=s.rows.map(r=>`<tr data-row data-sec="${s.id}" data-idx="${r.idx}"><td class="tgt-lbl">${esc(r.label)}${r.canEdit&&r.del?` <button type="button" class="tgt-x" data-del="${r.idx}" title="ลบแถวนี้" aria-label="ลบแถว ${esc(r.label)}">✕</button>`:''}</td>${r.vals.map((v,i)=>`<td><input class="tgt-in${r.canEdit?' ed':''}" inputmode="decimal" autocomplete="off" data-k="${kind}" data-m="${i}" aria-label="${esc(r.label)} ${MTH[i]}" value="${fv(v,true)}" ${r.canEdit?'':'readonly tabindex="-1"'}></td>`).join('')}<td class="rt">${bz(r.vals.reduce((a,b)=>a+(b||0),0))}</td></tr>`).join('');
+    body+=s.rows.map(r=>`<tr data-row data-sec="${s.id}" data-idx="${r.idx}"><td class="tgt-lbl">${esc(r.label)}${r.canEdit&&r.del?` <button type="button" class="tgt-x" data-del="${r.idx}" title="ลบแถวนี้" aria-label="ลบแถว ${esc(r.label)}">✕</button>`:''}</td>${r.vals.map((v,i)=>`<td><input class="tgt-in${r.canEdit?' ed':''}" inputmode="decimal" autocomplete="off" data-k="${kind}" data-m="${i}" aria-label="${esc(r.label)} ${MTH[i]}" value="${fv(v,true)}" ${r.est&&r.est[i]?`data-est="${r.est[i]}" placeholder="${fv(r.est[i],true)}"`:''} ${r.canEdit?'':'readonly tabindex="-1"'}></td>`).join('')}<td class="rt">${bz(r.vals.reduce((a,b,i)=>a+(b||r.est?.[i]||0),0))}</td></tr>`).join('');
     if(s.sub) body+=`<tr class="tgt-tot-row" data-subof="${s.id}"><td>${s.sub}</td>${Array.from({length:13},(_,c)=>`<td data-c="${c}"></td>`).join('')}</tr>`;
   });
   if(o.grandLabel) body+=`<tr class="tgt-grand" data-grand><td>${o.grandLabel}</td>${Array.from({length:13},(_,c)=>`<td data-c="${c}"></td>`).join('')}</tr>`;
@@ -702,7 +715,7 @@ async function bTarget(){
   TG=TG||{year:BF.year,mode:'team',team:'',lines:[],del:[]}; TG.lines=[]; TG.del=[]; if(!bWide()||!BM.manageTeams.includes(TG.team)) TG.team=bWide()?(BM.manageTeams[0]||''):BM.team;
   const b=$('#bbody');
   b.innerHTML=`<div class="tgt-panel tgt-filters"><div><label for="tY">ปีงบ</label><select id="tY">${BM.years.map(y=>`<option ${y===TG.year?'selected':''}>${y}</option>`).join('')}</select></div>
-   <div><label>รูปแบบ</label><div class="tgt-seg" id="tM"><button type="button" data-m="team" class="${TG.mode==='team'?'on':''}">เป้าทีม (Team / Product / NB-RW)</button><button type="button" data-m="ind" class="${TG.mode==='ind'?'on':''}">เป้ารายบุคคล (ไม่บังคับ)</button></div></div>
+   <div><label>รูปแบบ</label><div class="tgt-seg" id="tM"><button type="button" data-m="team" class="${TG.mode==='team'?'on':''}">เป้าทีม (Team / Product / NB-RW)</button><button type="button" data-m="ind" class="${TG.mode==='ind'?'on':''}">เป้ารายบุคคล (อัตโนมัติจาก EST)</button></div></div>
    ${TG.mode==='ind'&&bWide()?`<div><label for="tT">ทีม</label><select id="tT">${BM.manageTeams.map(t=>`<option ${t===TG.team?'selected':''}>${t}</option>`).join('')}</select></div>`:''}
    <div class="tgt-actions"><button type="button" class="act" id="tSave">บันทึกทั้งหมด</button>${TG.mode==='team'?'<button type="button" class="sec" id="tCopy">คัดลอกเป้าจากปีก่อน</button>':''}${me.canExport?'<button type="button" class="sec" id="tExp">Export Excel</button>':''}</div></div>
    <div id="tBody" class="tgt-panel">กำลังโหลด…</div>`;
@@ -719,7 +732,7 @@ async function tLoad(){
     TG.lines=r.data.lines.map(l=>({id:l.id,team:l.team,product:l.product,biz:l.biz,label:`${l.team} (${l.product})`,sec:l.biz,prem:l.prem.slice(),comm:l.comm.slice(),updatedAt:l.updatedAt||'',canEdit:l.canEdit}));
   } else {
     const r=await api(`/api/bgt/ind-targets?year=${TG.year}&team=${encodeURIComponent(TG.team)}`); if(r.status!==200){$('#tBody').innerHTML=`<div class="err">${esc(r.data?.error||'โหลดไม่สำเร็จ')}</div>`;return}
-    TG.lines=r.data.rows.map(l=>({memberId:l.memberId,label:l.name,sec:'ind',prem:l.prem.slice(),comm:l.comm.slice(),updatedAt:l.updatedAt||'',canEdit:true}));
+    TG.lines=r.data.rows.map(l=>({memberId:l.memberId,label:l.name,sec:'ind',prem:l.prem.slice(),comm:l.comm.slice(),est:{prem:l.estPrem||Array(12).fill(0),comm:l.estComm||Array(12).fill(0)},updatedAt:l.updatedAt||'',canEdit:true}));
     const t=await api('/api/bgt/targets?year='+TG.year); TG.teamVals={prem:Array(12).fill(0),comm:Array(12).fill(0)};
     if(t.status===200) t.data.lines.filter(l=>l.team===TG.team).forEach(l=>{for(let i=0;i<12;i++){TG.teamVals.prem[i]+=l.prem[i];TG.teamVals.comm[i]+=l.comm[i]}});
   }
@@ -727,10 +740,10 @@ async function tLoad(){
 }
 function tDraw(){
   const secs=k=>TG.mode==='team'?['RW','NB'].map(s=>({id:s,rows:TG.lines.map((l,idx)=>({l,idx})).filter(x=>x.l.sec===s).map(x=>({label:x.l.label,vals:x.l[k],canEdit:x.l.canEdit,idx:x.idx,del:true})),sub:`Total - ${s}`}))
-    :[{id:'ind',rows:TG.lines.map((l,idx)=>({label:l.label,vals:l[k],canEdit:true,idx})),sub:null}];
+    :[{id:'ind',rows:TG.lines.map((l,idx)=>({label:l.label,vals:l[k],est:l.est[k],canEdit:true,idx})),sub:null}];
   const o=k=>TG.mode==='team'?{grandLabel:k==='prem'?'Premium Total':'Comm Total',first:'Team'}:{grandLabel:'รวมรายบุคคล',first:'Sales',teamVals:TG.teamVals[k],teamName:TG.team};
   const add=TG.mode==='team'&&BM.manageTeams.length?`<div class="tgt-addrow"><b>เพิ่มแถวเป้า</b><select id="aTeam" aria-label="Team">${BM.manageTeams.map(t=>`<option>${t}</option>`).join('')}</select><select id="aProd" aria-label="Product">${(BM.productsActive||BM.products).map(p=>`<option>${esc(p)}</option>`).join('')}</select><select id="aBiz" aria-label="Type"><option value="RW">RW</option><option value="NB">NB</option></select><button type="button" class="sec" id="aBtn">+ เพิ่ม</button></div>`:'';
-  $('#tBody').innerHTML=`<p class="tgt-note">${TG.mode==='team'?'แก้ตัวเลขในช่องได้โดยตรง หรือคัดลอกจาก Excel แล้ววาง (Ctrl+V) ที่ช่องแรกที่ต้องการ · ช่องว่าง/"-" = 0 · รวมรายเดือนและรวมทั้งปีคำนวณให้อัตโนมัติ · เป้าระดับ Division/Company คือผลรวมของเป้าทีม (ไม่ต้องกรอกซ้ำ จึงไม่มีการบวกซ้ำ)':'เป้ารายบุคคลไม่บังคับ — ใช้คำนวณ Achievement รายคน · แสดงส่วนต่างจากเป้าทีมให้เห็นว่ายังเหลือเป้าที่ยังไม่ได้จัดสรรเท่าไร'}</p>${add}
+  $('#tBody').innerHTML=`<p class="tgt-note">${TG.mode==='team'?'แก้ตัวเลขในช่องได้โดยตรง หรือคัดลอกจาก Excel แล้ววาง (Ctrl+V) ที่ช่องแรกที่ต้องการ · ช่องว่าง/"-" = 0 · รวมรายเดือนและรวมทั้งปีคำนวณให้อัตโนมัติ · เป้าระดับ Division/Company คือผลรวมของเป้าทีม (ไม่ต้องกรอกซ้ำ จึงไม่มีการบวกซ้ำ)':'<b>ตัวเลขเอียงสีเทา = ดึงจาก EST ของเคสใน Prospect อัตโนมัติ</b> ตามเดือนของ Eff. Date และชื่อ Sale (นับทุกสถานะ) · พิมพ์ตัวเลขทับเดือนไหน เดือนนั้นใช้ยอดที่ตั้งเอง · ลบให้ว่างเพื่อกลับไปใช้ EST · Premium กับ Commission แยกกัน'}</p>${add}
    <h2 class="tgt-h">PREMIUM TARGET BY ${TG.mode==='team'?'ALL':'MEMBER'} — ${TG.year}</h2>${sheetHTML('prem',secs('prem'),o('prem'))}
    <h2 class="tgt-h cm">COMMISSION TARGET BY ${TG.mode==='team'?'ALL':'MEMBER'} — ${TG.year}</h2>${sheetHTML('comm',secs('comm'),o('comm'))}
    ${TG.lines.length?'':'<div class="tgt-banner">ยังไม่มีเป้าในปีนี้ — ใช้ "คัดลอกเป้าจากปีก่อน" หรือ "เพิ่มแถวเป้า"</div>'}`;
@@ -765,7 +778,7 @@ async function tExport(){
   tFlush(); const team=TG.mode==='team';
   const cols=[...(team?[{h:'Team',t:'text',w:10},{h:'Product',t:'text',w:12},{h:'Type',t:'text',w:8}]:[{h:'Sales',t:'text',w:26},{h:'Team',t:'text',w:10}]),...MTH.map((_,i)=>({h:'M'+(i+1),t:'money',w:15})),{h:'Total',t:'money',w:17}];
   SFXlsxOut.download(`target-${TG.mode}-${TG.year}.xlsx`,[['prem','Premium'],['comm','Commission']].map(([k,n])=>({name:`${n} Target ${TG.year}`,cols,
-    rows:TG.lines.map(l=>[...(team?[l.team,l.product,l.biz]:[l.label,TG.team]),...l[k],l[k].reduce((a,b)=>a+b,0)])})));
+    rows:TG.lines.map(l=>{const v=l[k].map((x,i)=>x||l.est?.[k][i]||0); return [...(team?[l.team,l.product,l.biz]:[l.label,TG.team]),...v,v.reduce((a,b)=>a+b,0)]})})));
 }
 // ===== กรอกยอดจริง =====
 let EF=null;

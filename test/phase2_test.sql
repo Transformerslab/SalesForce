@@ -112,7 +112,7 @@ begin
   perform t.fails($q$select public.api_prospect_create('{"company":"A1","products":"IL","status":"New Business","probability":0.25,"taxId":"ABC123"}')$q$, 'PT400', 'Tax ID มีตัวอักษรถูกปฏิเสธ');
   perform t.fails(format('select public.api_prospect_create(%L)', jsonb_build_object('company', 'A1', 'products', 'IL', 'status', 'New Business', 'probability', 0.25, 'remark', repeat('x', 1001))), 'PT400', 'Remark ยาวเกิน 1000 ถูกปฏิเสธ');
   perform t.fails(format('select public.api_prospect_create(%L)', jsonb_build_object('company', repeat('ก', 201), 'products', 'IL', 'status', 'New Business', 'probability', 0.25)), 'PT400', 'ชื่อบริษัทยาวเกิน 200 ถูกปฏิเสธ');
-  r := public.api_prospect_create('{"company":"ลูกค้า Won","products":"IL","status":"Renew Business","probability":1,"insurer":"AIA","nextDate":"2027-01-01","nextAction":"x","reason":"อื่นๆ","estPremium":200000,"commPct":0.05,"month":"3"}');
+  r := public.api_prospect_create('{"company":"ลูกค้า Won","products":"IL","status":"Renew Business","probability":1,"insurer":"AIA","bookingDate":"2027-01-05","nextDate":"2027-01-01","nextAction":"x","reason":"อื่นๆ","estPremium":200000,"commPct":0.05,"month":"3"}');
   perform t.ok(r->>'nextDate' = '' and r->>'nextAction' = '' and r->'reason' = 'null'::jsonb and not (r->>'tracked')::boolean and r->>'insurer' = 'AIA',
                'Won: ล้างวันติดตาม/งานต่อ/เหตุผล และไม่ถือเป็นดีลที่ต้องติดตาม');
   perform t.as_user('p2ma');
@@ -242,7 +242,7 @@ begin
   perform public.api_prospect_create(jsonb_build_object('company', 'K สัปดาห์นี้', 'companyEn', 'Week Corp', 'products', 'IL', 'status', 'New Business', 'probability', 0.5, 'estPremium', 300000, 'commPct', 0.1, 'month', '2', 'nextDate', to_char(td + 7, 'YYYY-MM-DD')));
   perform public.api_prospect_create(jsonb_build_object('company', 'K ไม่ตั้งวัน', 'products', 'CO-OP', 'status', 'New Business', 'probability', 0.25, 'estPremium', 400000, 'commPct', 0.1));
   perform public.api_prospect_create(jsonb_build_object('company', 'K พักไว้', 'products', 'IL', 'status', 'New Business', 'probability', -1, 'reason', 'รอข้อมูลจากลูกค้า', 'estPremium', 500000, 'commPct', 0.1, 'month', '2', 'nextDate', to_char(td + 30, 'YYYY-MM-DD')));
-  perform public.api_prospect_create(jsonb_build_object('company', 'K Won', 'products', 'IL', 'status', 'New Business', 'probability', 1, 'insurer', 'AIA', 'estPremium', 600000, 'commPct', 0.1, 'month', '2'));
+  perform public.api_prospect_create(jsonb_build_object('company', 'K Won', 'products', 'IL', 'status', 'New Business', 'probability', 1, 'insurer', 'AIA', 'bookingDate', '2027-02-05', 'estPremium', 600000, 'commPct', 0.1, 'month', '2'));
   perform public.api_prospect_create(jsonb_build_object('company', 'K Lose', 'products', 'IL', 'status', 'New Business', 'probability', 0, 'reason', 'อื่นๆ', 'reasonNote', 'ทดสอบ', 'estPremium', 700000, 'commPct', 0.1, 'month', '3'));
   perform t.as_user('p2a2');
   perform public.api_prospect_create(jsonb_build_object('company', 'K ของเพื่อน', 'products', 'IL', 'status', 'New Business', 'probability', 0.5, 'estPremium', 1000, 'commPct', 0.1, 'nextDate', to_char(td - 1, 'YYYY-MM-DD')));
@@ -287,7 +287,7 @@ begin
   perform t.ok((r->'kpi'->>'winRate')::numeric = 50 and (r->'kpi'->>'wonPremium')::numeric = 600000 and (r->'kpi'->>'openFcPremium')::numeric = 425000
                and (r->'kpi'->>'nonActiveEst')::numeric = 500000 and (r->'kpi'->>'overdue')::int = 1, 'Dashboard KPI: Win rate, Won, Pipeline, Non-active');
   perform t.ok(jsonb_array_length(r->'stages') = 6 and r->'stages'->0->>'label' = '25%' and (r->'stages'->0->>'deals')::int = 2 and r->'stages'->5->>'stage' = 'Non-active', 'Dashboard: แยกตามสถานะ 6 กลุ่ม');
-  perform t.ok((select string_agg(e->>'month', ',') from jsonb_array_elements(r->'months') e) = '1,2,3,(blank)', 'Dashboard: รายเดือนแสดงเฉพาะเดือนที่มีดีล');
+  perform t.ok((select string_agg(e->>'month', ',') from jsonb_array_elements(r->'months') e) = '(blank)', 'Dashboard: รายเดือนใช้ Eff. Date (ดีลที่ไม่ใส่วันรวมเป็นไม่ระบุ)');
   perform t.as_user('p2ma');
   r := public.api_prospects_dashboard('{}');
   perform t.ok(r->>'by' = 'sales' and jsonb_array_length(r->'breakdown') = 2 and r->'breakdown'->0->>'name' = 'P2 Sale A1', 'Dashboard Manager: แยกตามเซลส์');
@@ -302,7 +302,7 @@ begin
   perform t.as_user('p2ma');
   r := public.api_prospects_export('{"products":"Group EB"}');
   s := r->>'csv';
-  perform t.ok(left(s, 1) = chr(65279) and split_part(s, E'\r\n', 1) like chr(65279) || 'Team,Month,Company (TH),%,Insurer' and array_length(string_to_array(s, E'\r\n'), 1) = 3, 'Export: มี BOM, หัวตาราง และ 1 แถวตามตัวกรอง');
+  perform t.ok(left(s, 1) = chr(65279) and split_part(s, E'\r\n', 1) like chr(65279) || 'Team,Month,Company (TH),%,Insurer,Bookingdate' and array_length(string_to_array(s, E'\r\n'), 1) = 3, 'Export: มี BOM, หัวตาราง และ 1 แถวตามตัวกรอง');
   perform t.ok(strpos(s, '"''=SUM(A1)"') > 0 and strpos(s, '"100000","0.1","10000"') > 0 and strpos(s, '"0.25","First Interview"') > 0, 'Export: กันสูตร Excel (ใส่ '' นำหน้า) และตัวเลขไม่มีทศนิยมเกิน');
   reset role;
   perform t.ok(exists (select 1 from public.audit_log where usr = 'p2ma' and action = 'EXPORT' and result = 'OK' and detail = '1 rows')

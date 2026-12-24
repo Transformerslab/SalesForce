@@ -972,6 +972,7 @@ create table if not exists public.prospects_trash (
   history     jsonb not null default '[]'::jsonb
 );
 alter table public.prospects add column if not exists reason_note text not null default '';   -- ระยะที่ 11: รายละเอียดเมื่อเลือกเหตุผล "อื่นๆ"
+alter table public.prospects add column if not exists booking_date date;   -- ระยะที่ 13: วันที่ Booking (บังคับใส่เมื่อ Won)
 alter table public.prospects_trash add column if not exists remarks jsonb not null default '[]'::jsonb;   -- ระยะที่ 8: Remark ย้อนหลังของดีลที่ลบ
 create index if not exists prospects_trash_at_idx on public.prospects_trash (deleted_at desc);
 alter table public.prospects_trash enable row level security;
@@ -1076,6 +1077,7 @@ create or replace function public._pview(p public.prospects, u public.profiles) 
     'fcComm', public._rnd(public._rnd(p.est_premium * p.comm_pct) * public._effp(p.probability)),
     'insurer', p.insurer, 'updatedBy', p.updated_by, 'updatedAt', public._fmt_ver(p.updated_at),
     'nextAction', p.next_action, 'nextDate', coalesce(to_char(p.next_date, 'YYYY-MM-DD'), ''), 'reason', p.reason, 'reasonNote', p.reason_note,
+    'bookingDate', coalesce(to_char(p.booking_date, 'YYYY-MM-DD'), ''),
     'history', coalesce((select jsonb_agg(jsonb_build_object('time', public._fmt_ts(h.at), 'user', h.usr, 'text', h.text) order by h.id desc)
                          from (select * from public.prospect_history h where h.prospect_id = p.id order by h.id desc limit 10) h), '[]'::jsonb),
     'tracked', public._tracked(p.probability),
@@ -1098,6 +1100,7 @@ declare
   v_team text := coalesce(q->>'team', ''); v_month text := coalesce(q->>'month', ''); v_prob text := coalesce(q->>'prob', '');
   v_status text := coalesce(q->>'status', ''); v_prod text := coalesce(q->>'products', ''); v_sales text := coalesce(q->>'sales', '');
   v_text text := lower(public._trim(q->>'q')); v_due text := coalesce(q->>'due', ''); pv numeric; t date := public._today();
+  v_ey int := public._try_int(q->>'effYear'); v_em int := public._try_int(q->>'effMonth');   -- เดือน/ปีของ Eff. Date (ส่งต่อมาจากหน้าภาพรวม)
 begin
   pv := case when v_prob in ('', 'All') then null else public._try_num(v_prob) end;
   return query
@@ -1110,6 +1113,7 @@ begin
             when 'nodate'  then public._tracked(p.probability) and p.probability > 0 and p.next_date is null
             else true end)
       and (v_team in ('', 'All') or p.team = v_team)
+      and (v_ey is null or extract(year from p.eff_date) = v_ey) and (v_em is null or extract(month from p.eff_date) = v_em)
       and (ignore_month or v_month in ('', 'All') or (case when v_month = '(blank)' then p.month = '' else p.month = v_month end))
       and (pv is null or abs(p.probability - pv) < 1e-9)
       and (v_status in ('', 'All') or p.status = v_status)
@@ -1148,7 +1152,7 @@ create or replace function public._p_parse(b jsonb) returns public.prospects lan
 declare
   r public.prospects; ins text[]; v_company text := public._jstr(b, 'company'); v_month text := public._jstr(b, 'month');
   v_prob numeric; v_est numeric; v_comm numeric; v_mem numeric; v_quot text[]; v_ins text := public._jstr(b, 'insurer'); v_reason text := public._jstr(b, 'reason'); v_note text := public._trim(public._jstr(b, 'reasonNote'));
-  v_tel text := coalesce(public._jstr(b, 'tel'), ''); v_mob text := coalesce(public._jstr(b, 'mobile'), ''); v_eff date; v_next date;
+  v_tel text := coalesce(public._jstr(b, 'tel'), ''); v_mob text := coalesce(public._jstr(b, 'mobile'), ''); v_eff date; v_next date; v_book date;
   tel_re text := '^[0-9+().,#xต่อ\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000-]*$';
 begin
   select coalesce(array_agg(name order by ord, name), '{}') into ins from public.insurers;
@@ -1171,6 +1175,10 @@ begin
   if exists (select 1 from unnest(v_quot) x where x <> all (ins)) then perform public._fail('PT400', 'Insurer-Quotations มีค่าที่ไม่อยู่ในรายการ'); end if;
   if coalesce(v_ins, '') <> '' and v_ins <> all (ins) then perform public._fail('PT400', 'Insurer ไม่อยู่ในรายการ'); end if;
   if r.probability = 1 and coalesce(v_ins, '') = '' then perform public._fail('PT400', 'เมื่อเลือก 100% (Won) ต้องเลือก Insurer ที่ปิดการขาย'); end if;
+  if r.probability = 1 then   -- ระยะที่ 13
+    v_book := public._jdate(public._jstr(b, 'bookingDate'), 'Bookingdate ไม่ถูกต้อง');
+    if v_book is null then perform public._fail('PT400', 'เมื่อเลือก 100% (Won) ต้องใส่ Bookingdate'); end if;
+  end if;
   if char_length(coalesce(public._jstr(b, 'remark'), '')) > 1000 then perform public._fail('PT400', 'Remark ยาวเกินไป'); end if;
   if char_length(coalesce(public._jstr(b, 'companyEn'), '')) > 200 then perform public._fail('PT400', 'Company (Eng) ยาวเกินไป (ไม่เกิน 200 ตัวอักษร)'); end if;
   if char_length(coalesce(public._jstr(b, 'addressTh'), '')) > 500 or char_length(coalesce(public._jstr(b, 'addressEn'), '')) > 500 then perform public._fail('PT400', 'ที่อยู่ยาวเกินไป (ไม่เกิน 500 ตัวอักษร)'); end if;
@@ -1189,6 +1197,7 @@ begin
   end if;
 
   r.month := coalesce(v_month, ''); r.company := public._trim(v_company); r.products := b->>'products'; r.status := b->>'status';
+  r.booking_date := v_book;   -- ไม่ใช่ Won = ว่าง
   r.eff_date := v_eff; r.members := v_mem::int; r.est_premium := v_est; r.comm_pct := v_comm; r.insurer_quot := v_quot;
   r.remark := public._trim(public._jstr(b, 'remark')); r.insurer := nullif(v_ins, '');
   r.next_action := case when public._tracked(r.probability) then public._trim(public._jstr(b, 'nextAction')) else '' end;
@@ -1356,11 +1365,19 @@ $$;
 
 create or replace function public.api_prospects_dashboard(q jsonb default '{}'::jsonb) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
 declare u public.profiles; v_team text := coalesce(q->>'team', ''); t date := public._today(); v_rows public.prospects[]; v_by text; kpi jsonb; stages jsonb; months jsonb; bd jsonb;
+  v_ey int := public._try_int(q->>'effYear'); v_em int := public._try_int(q->>'effMonth'); years jsonb; no_eff int;
 begin
   u := public._me();
   if not public._module_ok(u, 'prospect') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
   select coalesce(array_agg(p order by p.seq), '{}') into v_rows from public.prospects p
   where public._can_see(u, p.team, p.owner_id) and (v_team in ('', 'All') or p.team = v_team);
+  -- ระยะที่ 13: กรองเดือน/ปีตาม Eff. Date มีผลกับทุกตัวเลขในหน้า (ปีที่เลือกได้ = ปีที่มีดีลในขอบเขตที่เห็น)
+  select coalesce(jsonb_agg(distinct extract(year from p.eff_date)::int) filter (where p.eff_date is not null), '[]'::jsonb), count(*) filter (where p.eff_date is null)
+    into years, no_eff from unnest(v_rows) p;
+  if v_ey is not null or v_em is not null then
+    select coalesce(array_agg(p order by p.seq), '{}') into v_rows from unnest(v_rows) p
+    where (v_ey is null or extract(year from p.eff_date) = v_ey) and (v_em is null or extract(month from p.eff_date) = v_em);
+  end if;
   select jsonb_build_object(
       'deals', count(*), 'openDeals', count(*) filter (where p.probability > 0 and p.probability < 1),
       'openEst', trim_scale(coalesce(sum(p.est_premium) filter (where p.probability > 0 and p.probability < 1), 0)),
@@ -1379,11 +1396,11 @@ begin
            'estPremium', (select trim_scale(coalesce(sum(p.est_premium), 0)) from unnest(v_rows) p where abs(p.probability - v) < 1e-9),
            'fcPremium', (select public._rnd(sum(p.est_premium * public._effp(p.probability))) from unnest(v_rows) p where abs(p.probability - v) < 1e-9)) order by o)
     into stages from unnest(array[0.25, 0.5, 0.75, 1, 0, -1]::numeric[]) with ordinality a(v, o);
-  select coalesce(jsonb_agg(z.j order by z.o), '[]'::jsonb) into months from (
-    select o, jsonb_build_object('month', case when m = '' then '(blank)' else m end, 'deals', k->'deals', 'estPremium', k->'estPremium', 'fcPremium', k->'fcPremium',
-                                 'fcComm', k->'fcComm', 'wonPremium', (select trim_scale(coalesce(sum(p.est_premium), 0)) from unnest(v_rows) p where p.month = m and p.probability = 1)) j, k
-    from (select m, o, (select public._kpi(array_agg(p)) from unnest(v_rows) p where p.month = m) k from unnest(public._p_months() || array['']) with ordinality a(m, o)) y) z
-  where (z.k->>'deals')::int > 0;
+  -- รายเดือนตาม Eff. Date ('YYYY-MM' เรียงตามเวลา, '(blank)' = ดีลที่ยังไม่ใส่ Eff. Date อยู่ท้ายสุด)
+  select coalesce(jsonb_agg(jsonb_build_object('month', coalesce(g.m, '(blank)'), 'deals', g.k->'deals', 'estPremium', g.k->'estPremium', 'fcPremium', g.k->'fcPremium',
+                                               'fcComm', g.k->'fcComm', 'wonPremium', g.won) order by g.m nulls last), '[]'::jsonb) into months
+  from (select to_char(p.eff_date, 'YYYY-MM') m, public._kpi(array_agg(p)) k, trim_scale(coalesce(sum(p.est_premium) filter (where p.probability = 1), 0)) won
+        from unnest(v_rows) p group by 1) g;
   v_by := case when public._is_sales(u.role) then null when public._teamless(u.role) and v_team in ('', 'All') then 'team' else 'sales' end;
   if v_by = 'team' then
     select coalesce(jsonb_agg(public._p_agg(g.k, g.a, t) order by g.k), '[]'::jsonb) into bd from (select p.team k, array_agg(p order by p.seq) a from unnest(v_rows) p group by p.team) g;
@@ -1391,7 +1408,8 @@ begin
     select coalesce(jsonb_agg(public._p_agg(g.k, g.a, t) order by g.k), '[]'::jsonb) into bd from (select p.sales k, array_agg(p order by p.seq) a from unnest(v_rows) p group by p.sales) g;
   else bd := '[]'::jsonb; end if;
   return jsonb_build_object('scope', u.role, 'team', case when v_team = '' then 'All' else v_team end, 'by', v_by,
-                            'kpi', kpi, 'stages', stages, 'months', months, 'breakdown', bd);
+                            'kpi', kpi, 'stages', stages, 'months', months, 'breakdown', bd, 'years', years, 'noEff', no_eff,
+                            'effYear', v_ey, 'effMonth', v_em);
 end $$;
 
 create or replace function public.api_prospect_create(b jsonb) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
@@ -1426,11 +1444,12 @@ begin
     v_seq := nextval('public.prospect_seq'); v_id := 'P' || lpad(v_seq::text, greatest(4, length(v_seq::text)), '0');
   end loop;
   insert into public.prospects(id, seq, team, month, company, company_en, address_th, address_en, business_type, contact_th, contact_en, tel, mobile, tax_id,
-      products, status, sales, owner_id, eff_date, members, est_premium, comm_pct, insurer_quot, probability, remark, insurer, updated_by, updated_at, next_action, next_date, reason, reason_note)
+      products, status, sales, owner_id, eff_date, members, est_premium, comm_pct, insurer_quot, probability, remark, insurer, updated_by, updated_at, next_action, next_date, reason, reason_note, booking_date)
     values (v_id, v_seq, v_team, r.month, r.company, r.company_en, r.address_th, r.address_en, r.business_type, r.contact_th, r.contact_en, r.tel, r.mobile, r.tax_id,
-      r.products, r.status, v_sales, o.id, r.eff_date, r.members, r.est_premium, r.comm_pct, r.insurer_quot, r.probability, r.remark, r.insurer, u.name, now(), r.next_action, r.next_date, r.reason, r.reason_note)
+      r.products, r.status, v_sales, o.id, r.eff_date, r.members, r.est_premium, r.comm_pct, r.insurer_quot, r.probability, r.remark, r.insurer, u.name, now(), r.next_action, r.next_date, r.reason, r.reason_note, r.booking_date)
     returning * into r;
-  insert into public.prospect_history(prospect_id, usr, text) values (r.id, u.name, 'สร้างรายการ (' || public._ptext(r.probability) || ')' || case when r.reason is not null then ' · เหตุผล: ' || public._reason_text(r.reason, r.reason_note) else '' end);
+  insert into public.prospect_history(prospect_id, usr, text) values (r.id, u.name, 'สร้างรายการ (' || public._ptext(r.probability) || ')' || case when r.reason is not null then ' · เหตุผล: ' || public._reason_text(r.reason, r.reason_note) else '' end
+    || case when r.booking_date is not null then ' · Bookingdate ' || public._dmy(r.booking_date) else '' end);
   if ack then insert into public.prospect_history(prospect_id, usr, text) values (r.id, u.name, d->>'hist'); end if;
   perform public._log_change(u.username, 'CREATE_PROSPECT', r.id, case when ack then 'OK_DUP_ACK' else 'OK' end,
                       case when ack then r.company || ' | ซ้ำกับ ' || (d->>'ids') else r.company end, null, public._psnap(r));
@@ -1503,10 +1522,11 @@ begin
     hi := hi || ('ตั้งวันติดตาม ' || public._dmy(r.next_date) || case when r.next_action <> '' then ' · ' || r.next_action else '' end);
   end if;
   if (old.reason is distinct from r.reason or old.reason_note <> r.reason_note) and r.reason is not null then hi := hi || ('เหตุผล: ' || public._reason_text(r.reason, r.reason_note)); end if;
+  if old.booking_date is distinct from r.booking_date and r.booking_date is not null then hi := hi || ('Bookingdate ' || public._dmy(r.booking_date)); end if;
   if ack then hi := hi || (d->>'hist'); ch := ch || ('dup-ack ' || (d->>'ack')); end if;
   update public.prospects set team = v_team, sales = v_sales, owner_id = v_owner, month = r.month, company = r.company, products = r.products, status = r.status,
       eff_date = r.eff_date, members = r.members, est_premium = r.est_premium, comm_pct = r.comm_pct, insurer_quot = r.insurer_quot, probability = r.probability,
-      remark = r.remark, insurer = r.insurer, updated_by = u.name, updated_at = now(), next_action = r.next_action, next_date = r.next_date, reason = r.reason, reason_note = r.reason_note,
+      remark = r.remark, insurer = r.insurer, updated_by = u.name, updated_at = now(), next_action = r.next_action, next_date = r.next_date, reason = r.reason, reason_note = r.reason_note, booking_date = r.booking_date,
       company_en = r.company_en, address_th = r.address_th, address_en = r.address_en, business_type = r.business_type, contact_th = r.contact_th,
       contact_en = r.contact_en, tel = r.tel, mobile = r.mobile, tax_id = r.tax_id
     where id = p_id returning * into r;
@@ -1564,11 +1584,11 @@ begin
         trim_scale(p.est_premium * p.comm_pct)::text, array_to_string(p.insurer_quot, '/'),
         case when p.probability < 0 then 'Non-active' else trim_scale(p.probability)::text end, public._stage(p.probability), p.remark, p.next_action,
         coalesce(to_char(p.next_date, 'YYYY-MM-DD'), ''), p.reason, p.reason_note, trim_scale(p.est_premium * public._effp(p.probability))::text,
-        trim_scale(p.est_premium * p.comm_pct * public._effp(p.probability))::text, p.insurer]) with ordinality a(c, o)) || E'\r\n', '' order by p.seq), '')
+        trim_scale(p.est_premium * p.comm_pct * public._effp(p.probability))::text, p.insurer, coalesce(to_char(p.booking_date, 'YYYY-MM-DD'), '')]) with ordinality a(c, o)) || E'\r\n', '' order by p.seq), '')
     into n, body from public._p_filtered(u, coalesce(q, '{}'::jsonb)) p;
   perform public._log(u.username, 'EXPORT', 'prospect', 'OK', n || ' rows');
   return jsonb_build_object('filename', 'prospects.csv', 'csv', chr(65279)
-    || 'Team,Month,Company (TH),Company (Eng),Address (TH),Address (Eng),Business Type,Contact Person (TH),Contact Person (Eng),Tel,Mobile,Tax ID,Products,Status,Sales,Eff. Date,Member,EST Premium,Comm. %,EST Comm.,Insurer - Quotations,% Probability,Stage,Remark / Action,Next Action,Next Date,Reason,Reason Detail,FC Prem,FC Comm.,Insurer'
+    || 'Team,Month,Company (TH),Company (Eng),Address (TH),Address (Eng),Business Type,Contact Person (TH),Contact Person (Eng),Tel,Mobile,Tax ID,Products,Status,Sales,Eff. Date,Member,EST Premium,Comm. %,EST Comm.,Insurer - Quotations,% Probability,Stage,Remark / Action,Next Action,Next Date,Reason,Reason Detail,FC Prem,FC Comm.,Insurer,Bookingdate'
     || E'\r\n' || body);
 end $$;
 
@@ -1611,11 +1631,11 @@ begin
   perform set_config('sf.no_remark', '1', true);
   insert into public.prospects(id, seq, team, month, company, company_en, address_th, address_en, business_type, contact_th, contact_en, tel, mobile, tax_id,
       products, status, sales, owner_id, eff_date, members, est_premium, comm_pct, insurer_quot, probability, remark, insurer, updated_by, updated_at,
-      next_action, next_date, reason, reason_note, batch, created_at)
+      next_action, next_date, reason, reason_note, booking_date, batch, created_at)
     select j.id, j.seq, j.team, j.month, j.company, j.company_en, j.address_th, j.address_en, j.business_type, j.contact_th, j.contact_en, j.tel, j.mobile, j.tax_id,
       j.products, j.status, j.sales, case when exists (select 1 from public.profiles z where z.id = j.owner_id and z.deleted_at is null) then j.owner_id end,
       j.eff_date, j.members, j.est_premium, j.comm_pct, j.insurer_quot, j.probability, j.remark, j.insurer, u.name, now(),
-      j.next_action, j.next_date, j.reason, coalesce(j.reason_note, ''), null, j.created_at
+      j.next_action, j.next_date, j.reason, coalesce(j.reason_note, ''), j.booking_date, null, j.created_at
     from jsonb_populate_record(null::public.prospects, x.row - 'co_norm' - 'en_norm' - 'tax_digits') j
     returning * into r;
   perform set_config('sf.no_remark', '', true);
@@ -1932,10 +1952,20 @@ language sql stable security definer set search_path = public, pg_temp as $$
   where a.year = p_year and (p_teams is null or a.team = any(p_teams)) and (p_member is null or a.member_id = p_member)
     and (p_product = '' or a.product = p_product) and (p_biz = '' or a.biz = p_biz)
 $$;
+-- ระยะที่ 13: EST ของคนนั้นรายเดือนตาม Eff. Date (12 ช่อง) นับทุกสถานะรวม Lose / Non-active เพื่อให้เป้าไม่ลดลงเมื่อเสียงาน
+create or replace function public._bgt_est(p_member uuid, p_year int, p_prem boolean) returns numeric[]
+language sql stable security definer set search_path = public, pg_temp as $$
+  with e as (select extract(month from p.eff_date)::int m, sum(case when p_prem then p.est_premium else p.est_premium * p.comm_pct end) v
+             from public.prospects p
+             where p.owner_id = p_member and p.eff_date >= make_date(p_year, 1, 1) and p.eff_date < make_date(p_year + 1, 1, 1) group by 1)
+  select array_agg(trim_scale(round(coalesce(e.v, 0), 2)) order by k) from generate_series(1, 12) k left join e on e.m = k
+$$;
+-- เป้ารายบุคคล: เดือนที่หัวหน้าตั้งยอดไว้ใช้ยอดนั้น เดือนที่ว่าง (0) ใช้ EST อัตโนมัติ
 create or replace function public._bgt_sum_i(p_member uuid, p_year int, p_prem boolean, p_ms int[]) returns numeric
 language sql stable security definer set search_path = public, pg_temp as $$
-  select coalesce((select sum(case when p_prem then i.prem[k] else i.comm[k] end) from public.budget_ind_targets i cross join unnest(p_ms) k
-                   where i.year = p_year and i.member_id = p_member), 0)
+  with s as materialized (select public._bgt_est(p_member, p_year, p_prem) est,
+                                 (select case when p_prem then i.prem else i.comm end from public.budget_ind_targets i where i.year = p_year and i.member_id = p_member) man)
+  select coalesce(sum(coalesce(nullif(s.man[k], 0), s.est[k])), 0) from s cross join unnest(p_ms) k
 $$;
 
 -- ---------- meta ----------
@@ -2098,6 +2128,7 @@ begin
   v_team := public._bgt_ind_team(u, q);
   return jsonb_build_object('year', y, 'team', v_team, 'rows', coalesce((
     select jsonb_agg(jsonb_build_object('memberId', m.username, 'name', m.name, 'prem', coalesce(to_jsonb(i.prem), zero), 'comm', coalesce(to_jsonb(i.comm), zero),
+                                        'estPrem', to_jsonb(public._bgt_est(m.id, y, true)), 'estComm', to_jsonb(public._bgt_est(m.id, y, false)),
                                         'has', i.id is not null, 'updatedAt', public._fmt_ver0(i.updated_at)) order by m.username)
     from public._bgt_team_members(v_team) m left join public.budget_ind_targets i on i.year = y and i.member_id = m.id), '[]'::jsonb));
 end $$;
@@ -3589,7 +3620,7 @@ begin
       old_rows := old_rows || jsonb_build_array(to_jsonb(o));
       select coalesce(array_agg(x order by n), '{}') into v_quot from jsonb_array_elements_text(e->'quot') with ordinality a(x, n);
       update public.prospects set month = e->>'month', members = (e->>'members')::int, est_premium = (e->>'est')::numeric, comm_pct = (e->>'comm')::numeric,
-        insurer_quot = v_quot, probability = (e->>'prob')::numeric, remark = e->>'remark', insurer = e->>'insurer', sales = e->>'sales', owner_id = (e->>'ownerId')::uuid,
+        insurer_quot = v_quot, probability = (e->>'prob')::numeric, booking_date = case when (e->>'prob')::numeric = 1 then booking_date end, remark = e->>'remark', insurer = e->>'insurer', sales = e->>'sales', owner_id = (e->>'ownerId')::uuid,
         updated_by = 'นำเข้า #' || bid, updated_at = stamp, batch = bid
         where id = o.id;
       insert into public.prospect_history(prospect_id, at, usr, text) values (o.id, stamp, u.name, 'อัปเดตจากการนำเข้า Excel (batch #' || bid || ')') returning id into hid;
@@ -3751,10 +3782,10 @@ begin
     for o in select e from jsonb_array_elements(b.old_rows) e loop
       update public.prospects p set (team, month, company, company_en, address_th, address_en, business_type, contact_th, contact_en, tel, mobile, tax_id,
           products, status, sales, owner_id, eff_date, members, est_premium, comm_pct, insurer_quot, probability, remark, insurer, updated_by, updated_at,
-          next_action, next_date, reason, reason_note, batch) =
+          next_action, next_date, reason, reason_note, booking_date, batch) =
         (select x.team, x.month, x.company, x.company_en, x.address_th, x.address_en, x.business_type, x.contact_th, x.contact_en, x.tel, x.mobile, x.tax_id,
           x.products, x.status, x.sales, x.owner_id, x.eff_date, x.members, x.est_premium, x.comm_pct, x.insurer_quot, x.probability, x.remark, x.insurer, x.updated_by, x.updated_at,
-          x.next_action, x.next_date, x.reason, coalesce(x.reason_note, ''), x.batch from jsonb_populate_record(null::public.prospects, o - 'co_norm' - 'en_norm' - 'tax_digits') x)
+          x.next_action, x.next_date, x.reason, coalesce(x.reason_note, ''), x.booking_date, x.batch from jsonb_populate_record(null::public.prospects, o - 'co_norm' - 'en_norm' - 'tax_digits') x)
         where p.id = o->>'id';
       get diagnostics n = row_count; restored := restored + n;
     end loop;

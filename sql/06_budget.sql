@@ -276,10 +276,20 @@ language sql stable security definer set search_path = public, pg_temp as $$
   where a.year = p_year and (p_teams is null or a.team = any(p_teams)) and (p_member is null or a.member_id = p_member)
     and (p_product = '' or a.product = p_product) and (p_biz = '' or a.biz = p_biz)
 $$;
+-- ระยะที่ 13: EST ของคนนั้นรายเดือนตาม Eff. Date (12 ช่อง) นับทุกสถานะรวม Lose / Non-active เพื่อให้เป้าไม่ลดลงเมื่อเสียงาน
+create or replace function public._bgt_est(p_member uuid, p_year int, p_prem boolean) returns numeric[]
+language sql stable security definer set search_path = public, pg_temp as $$
+  with e as (select extract(month from p.eff_date)::int m, sum(case when p_prem then p.est_premium else p.est_premium * p.comm_pct end) v
+             from public.prospects p
+             where p.owner_id = p_member and p.eff_date >= make_date(p_year, 1, 1) and p.eff_date < make_date(p_year + 1, 1, 1) group by 1)
+  select array_agg(trim_scale(round(coalesce(e.v, 0), 2)) order by k) from generate_series(1, 12) k left join e on e.m = k
+$$;
+-- เป้ารายบุคคล: เดือนที่หัวหน้าตั้งยอดไว้ใช้ยอดนั้น เดือนที่ว่าง (0) ใช้ EST อัตโนมัติ
 create or replace function public._bgt_sum_i(p_member uuid, p_year int, p_prem boolean, p_ms int[]) returns numeric
 language sql stable security definer set search_path = public, pg_temp as $$
-  select coalesce((select sum(case when p_prem then i.prem[k] else i.comm[k] end) from public.budget_ind_targets i cross join unnest(p_ms) k
-                   where i.year = p_year and i.member_id = p_member), 0)
+  with s as materialized (select public._bgt_est(p_member, p_year, p_prem) est,
+                                 (select case when p_prem then i.prem else i.comm end from public.budget_ind_targets i where i.year = p_year and i.member_id = p_member) man)
+  select coalesce(sum(coalesce(nullif(s.man[k], 0), s.est[k])), 0) from s cross join unnest(p_ms) k
 $$;
 
 -- ---------- meta ----------
@@ -442,6 +452,7 @@ begin
   v_team := public._bgt_ind_team(u, q);
   return jsonb_build_object('year', y, 'team', v_team, 'rows', coalesce((
     select jsonb_agg(jsonb_build_object('memberId', m.username, 'name', m.name, 'prem', coalesce(to_jsonb(i.prem), zero), 'comm', coalesce(to_jsonb(i.comm), zero),
+                                        'estPrem', to_jsonb(public._bgt_est(m.id, y, true)), 'estComm', to_jsonb(public._bgt_est(m.id, y, false)),
                                         'has', i.id is not null, 'updatedAt', public._fmt_ver0(i.updated_at)) order by m.username)
     from public._bgt_team_members(v_team) m left join public.budget_ind_targets i on i.year = y and i.member_id = m.id), '[]'::jsonb));
 end $$;

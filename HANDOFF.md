@@ -43,6 +43,9 @@
     - **บริษัทประกัน:** ทุกจุดที่เพิ่มแถวใน `insurers` ต้องเรียก `_ins_resort()` ต่อท้าย
 12. ~~**ลืมรหัสผ่าน**~~ **ทำแล้ว** (`api_forgot_password` ใน `sql/02_core.sql`, `api_admin_reset_dismiss` ใน `sql/03_users.sql`, `profiles.reset_requested_at`, `test/phase12_test.sql`, `test/e2e/password.js`) ดู README หัวข้อ "รหัสผ่าน"
     - ฟังก์ชันที่เรียกได้ก่อนล็อกอินมีแค่ `api_register_check` และ `api_forgot_password` (มีชุดทดสอบตรวจ) ถ้าเพิ่ม ต้องแก้ทั้ง `sql/99_lockdown.sql` และ `PUBLIC` ใน `web/adapter.js` และห้ามตอบให้รู้ว่ามีบัญชีหรือไม่
+13. **EST รายเดือน + Bookingdate + เป้ารายบุคคลจาก EST** ทำแล้ว (แก้ใน `sql/05, 06, 08`, `web/app.js`, `test/phase13_test.sql`, `test/e2e/est-budget.js`) ดู README หัวข้อ "EST, Bookingdate และเป้ารายบุคคล"
+    - เป้ารายบุคคลที่มีผลจริงต้องอ่านผ่าน `_bgt_sum_i()` เท่านั้น (ยอดที่ตั้ง ถ้าเป็น 0 ใช้ `_bgt_est()`) ห้ามอ่าน `budget_ind_targets` ตรงๆ เพื่อรายงานผล และหน้าเว็บห้ามบันทึก EST ลงตารางนี้ เพราะจะกลายเป็นยอดตายตัว
+    - ตัวกรอง `effYear` / `effMonth` ใช้ร่วมกันใน `api_prospects_dashboard` และ `_p_filtered` ให้จำนวนในการ์ดกับรายการตรงกัน
 
 ทุกระยะทำครบและใช้งานบน Supabase จริงแล้ว งานถัดไปมาจากคำขอของผู้ใช้
 
