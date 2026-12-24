@@ -72,6 +72,19 @@ const F = n => `#fm [name=${n}]`, D = n => `#fm [data-dt=${n}]`;
       const own = await p.evaluate(async () => { const r = await fetch('/api/bgt/performance?year=2031&month=5&period=month', { headers: { 'X-Requested-With': 'salesforce' } }); return (await r.json()).prem.budget; });
       ok(own === 2000, tag + ': Budget เดือน 5 = EST ของตัวเอง'); await p.context().close();
     }
+    // ---------- ภาพรวมของคนที่เห็นหลายคน/หลายทีม: ตัวกรอง Team และตารางแยกตามทีม/เซลส์ต้องยังอยู่ ----------
+    for (const [un, dev, many] of [['p13vp', null, true], ['p13admin', null, true], ['p13m', devices['iPhone 13'], false]]) {
+      const v = await open(browser, un, dev); await go(v, 'prospect'); await ptab(v, 'dash');
+      const heads = () => v.$$eval('#pview .box table th', e => e.map(x => x.textContent).join('|')), tail = '|Deals|EST Premium|FC Premium|FC Comm.|Won|Win rate|เลยกำหนด';
+      if (many) {
+        ok((await v.textContent('#pview')).includes('แยกตามทีม') && await heads() === 'Team' + tail, un + ': ภาพรวมทุกทีม มีตารางแยกตามทีมครบทุกคอลัมน์');
+        await v.selectOption('#dTeam', 'T13A'); await wait(900); ok(await v.inputValue('#dTeam') === 'T13A', un + ': ตัวกรอง Team ยังอยู่และเลือกได้');
+      } else ok(!(await v.locator('#dTeam').count()), un + ': มีทีมเดียว ไม่ต้องมีตัวกรอง Team (เหมือนเดิม)');
+      const names = await v.$$eval('#pview .box table td:first-child', e => e.map(x => x.textContent).join(','));
+      ok((await v.textContent('#pview')).includes('แยกตามเซลส์') && await heads() === 'Sales' + tail && names === 'P13 AM,P13 Rep', un + ': ตารางแยกตามเซลส์ครบทุกคอลัมน์');
+      ok(!(await v.locator('.mchart').count()) && await v.locator('#dYear').count() === 1 && await fits(v), un + ': ย้ายออกเฉพาะกราฟ ตัวกรองปี/เดือนยังอยู่');
+      await v.screenshot({ path: `${SHOT}/overview-${un}.png`, fullPage: true }); await v.context().close();
+    }
     // ---------- หน้าตั้งเป้าของ M ----------
     db("delete from public.budget_ind_targets where year = 2031");
     const m = await open(browser, 'p13m'); await go(m, 'budget'); await m.click('#btabs [data-bt="target"]'); await m.waitForSelector('#tY');
