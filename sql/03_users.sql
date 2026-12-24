@@ -18,7 +18,8 @@ begin
   u := public._me();
   if not public._module_ok(u, 'admin') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
   return jsonb_build_object(
-    'users', coalesce((select jsonb_agg(public._uview(p) order by p.pending desc, p.username) from public.profiles p where p.deleted_at is null), '[]'::jsonb),
+    'users', coalesce((select jsonb_agg(public._uview(p) || jsonb_build_object('resetRequestedAt', case when p.active and public._can_reset(u, p)
+      then to_char(p.reset_requested_at at time zone 'Asia/Bangkok', 'YYYY-MM-DD HH24:MI:SS') end) order by p.pending desc, p.username) from public.profiles p where p.deleted_at is null), '[]'::jsonb),
     'allModules', jsonb_build_array('budget', 'prospect', 'admin'),
     -- ตำแหน่งระดับสูง (Admin / VP / AVP) ตั้งได้เฉพาะ Admin
     -- base = ระดับสิทธิ์ของตำแหน่งนั้น (ตำแหน่งที่ Admin ตั้งเพิ่มใช้สิทธิ์เดียวกับ base)
@@ -158,10 +159,28 @@ begin
   for i in 0..11 loop temp := temp || substr(alphabet, (get_byte(rb, i) % length(alphabet)) + 1, 1); end loop;
   temp := temp || '7a';
   update auth.users set encrypted_password = extensions.crypt(temp, extensions.gen_salt('bf')), updated_at = now() where id = t.id;
-  update public.profiles set must_change = true where id = t.id;
+  update public.profiles set must_change = true, reset_requested_at = null where id = t.id;
   delete from auth.sessions where user_id = t.id;
   perform public._log(u.username, 'ADMIN_RESET_PW', p_id, 'OK', 'ออกรหัสชั่วคราว (ผู้ใช้ต้องเปลี่ยนเมื่อเข้าครั้งแรก)');
   return jsonb_build_object('tempPassword', temp);
+end $$;
+
+-- ปิดคำขอรีเซ็ตโดยไม่เปลี่ยนรหัสผ่าน (เช่น ติดต่อแล้วเจ้าของบัญชีไม่ได้เป็นคนขอ)
+create or replace function public.api_admin_reset_dismiss(p_id text) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare u public.profiles; t public.profiles;
+begin
+  u := public._me();
+  if not public._module_ok(u, 'admin') then return public._deny(403, 'ไม่มีสิทธิ์ใช้งานเมนูนี้'); end if;
+  select * into t from public.profiles where username = p_id and deleted_at is null;
+  if not found then perform public._fail('PT404', 'ไม่พบผู้ใช้'); end if;
+  if not public._can_reset(u, t) then
+    perform public._log(u.username, 'RESET_DISMISS', p_id, 'DENIED');
+    return public._deny(403, 'จัดการคำขอของบัญชีนี้ไม่ได้ (บัญชี Admin / VP / AVP หรือผู้มีสิทธิ์ admin ทำได้เฉพาะ Admin คนอื่น)');
+  end if;
+  if t.reset_requested_at is null then perform public._fail('PT409', 'คำขอนี้ถูกจัดการไปแล้ว'); end if;
+  update public.profiles set reset_requested_at = null where id = t.id;
+  perform public._log(u.username, 'RESET_DISMISS', p_id, 'OK', 'ปิดคำขอรีเซ็ตรหัสผ่าน ไม่ได้เปลี่ยนรหัส');
+  return jsonb_build_object('ok', true);
 end $$;
 
 create or replace function public.api_admin_audit() returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$

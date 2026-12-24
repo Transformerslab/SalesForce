@@ -82,7 +82,7 @@ function findLeaf(key){ return visibleNav().find(it=>it.key===key) || null; }
 function renderNav(){
   $('#nav').innerHTML = visibleNav().map(it=>`<button type="button" class="nv ${current===it.key?'on':''}" aria-current="${current===it.key?'page':'false'}" data-go="${it.key}"><span class="ab" aria-hidden="true">${esc(it.abbr)}</span><span class="lb">${esc(it.label)}</span></button>`).join('');
   $('#adminLink').classList.toggle('hide',!has('admin')); $('#adminLink').classList.toggle('on',current==='admin');
-  $('#adminLink').textContent='⚙ จัดการสิทธิ์ผู้ใช้'+(me.pending>0?' · รออนุมัติ '+me.pending:'');
+  $('#adminLink').textContent='⚙ จัดการสิทธิ์ผู้ใช้'+(me.pending>0?' · รออนุมัติ '+me.pending:'')+(me.resetReqs>0?' · ขอรีเซ็ตรหัส '+me.resetReqs:'');
 }
 $('#nav').onclick = e => { const t=e.target.closest('[data-go]'); if(t) go(t.dataset.go); };
 $('#adminLink').onclick = () => go('admin');
@@ -119,6 +119,19 @@ $('#regBtn').onclick=async()=>{
   $('#regOkUser').textContent=username; $('#regForm').classList.add('hide'); $('#regOk').classList.remove('hide');
   ['#rUser','#rName','#rPw','#rPw2'].forEach(s=>$(s).value='');
 };
+// ลืมรหัสผ่าน: ฝากคำขอให้ผู้ดูแล (ไม่บอกว่ามีชื่อผู้ใช้นี้หรือไม่)
+const loginPane=id=>['loginForm','regForm','regOk','fgForm','fgOk'].forEach(x=>$('#'+x).classList.toggle('hide',x!==id));
+$('#toForgot').onclick=e=>{e.preventDefault();loginPane('fgForm');$('#fgErr').textContent='';$('#fgUser').value=$('#userTxt').value.trim();$('#fgUser').focus()};
+$('#fgBack').onclick=e=>{e.preventDefault();loginPane('loginForm')};
+$('#fgUser').onkeydown=e=>{if(e.key==='Enter')$('#fgBtn').click()};
+$('#fgBtn').onclick=async()=>{
+  const username=$('#fgUser').value.trim().toLowerCase(), err=$('#fgErr'); err.textContent='';
+  if(!username){err.textContent='กรุณากรอกชื่อผู้ใช้';$('#fgUser').focus();return}
+  $('#fgBtn').disabled=true; const r=await api('/api/forgot-password','POST',{username}); $('#fgBtn').disabled=false;
+  if(r.status!==200){err.textContent=r.data?.error||'ส่งคำขอไม่สำเร็จ';return}
+  $('#fgOkUser').textContent=username; loginPane('fgOk');
+};
+$('#fgDone').onclick=()=>{loginPane('loginForm');$('#userTxt').value=$('#fgOkUser').textContent;$('#pw').value='';$('#loginErr').textContent='';$('#pw').focus()};
 // เปลี่ยนรหัสผ่าน (ผู้ใช้เปลี่ยนเอง / ถูกบังคับเมื่อผู้ดูแลรีเซ็ตให้)
 function pwModal(force){
   const bg=document.createElement('div'); bg.className='modalbg'; const inp='style="width:100%;margin:6px 0 12px;padding:10px"';
@@ -126,9 +139,9 @@ function pwModal(force){
    <label>รหัสผ่านปัจจุบัน${force?' (รหัสชั่วคราว)':''}</label><input id="cpOld" type="password" autocomplete="current-password" ${inp}>
    <label>รหัสผ่านใหม่ (ตั้งอะไรก็ได้ อย่างน้อย 8 ตัว)</label><input id="cpNew" type="password" autocomplete="new-password" ${inp}>
    <label>ยืนยันรหัสผ่านใหม่</label><input id="cpNew2" type="password" autocomplete="new-password" ${inp}>
-   <div class="err" id="cpErr"></div><button class="act" id="cpOk">บันทึก</button> ${force?'':'<button id="cpNo">ยกเลิก</button>'}</div>`;
+   <div class="err" id="cpErr"></div><button class="act" id="cpOk">บันทึก</button> <button id="cpNo">${force?'ออกจากระบบ':'ยกเลิก'}</button></div>`;
   document.body.appendChild(bg); ['#cpOld','#cpNew','#cpNew2'].forEach(s=>addEye(bg.querySelector(s)));
-  if(!force) bg.querySelector('#cpNo').onclick=()=>bg.remove();
+  bg.querySelector('#cpNo').onclick=()=>force?$('#out').click():bg.remove();
   bg.querySelector('#cpOk').onclick=async()=>{
     const e=bg.querySelector('#cpErr'); e.style.color='var(--bad)'; e.textContent='';
     const n=bg.querySelector('#cpNew').value; if(n!==bg.querySelector('#cpNew2').value){e.textContent='รหัสผ่านใหม่และการยืนยันไม่ตรงกัน';return}
@@ -1098,8 +1111,8 @@ async function adminUsers(){
   const BASE={}; (r.data.positions||[]).forEach(p=>BASE[p.name]=p.base); users.forEach(u=>BASE[posName(u)]=u.role); const baseOf=n=>BASE[n]||n;
   // บัญชีที่แก้ได้เฉพาะ Admin: บทบาทระดับสูง หรือมีสิทธิ์ admin
   const locked=u=>!isAdmin&&u.id!==me.id&&(teamless(u.role)||u.modules.includes('admin'));
-  const pend=users.filter(u=>u.pending), act=users.filter(u=>!u.pending);
-  me.pending=pend.length; renderNav();
+  const pend=users.filter(u=>u.pending), act=users.filter(u=>!u.pending), forgot=act.filter(u=>u.resetRequestedAt);
+  me.pending=pend.length; me.resetReqs=forgot.length; renderNav();
   const roleOpts=(cur)=>(roles.includes(cur)?'':`<option value="${esc(cur)}" selected>${esc(cur)}</option>`)+roles.map(x=>`<option value="${esc(x)}" ${x===cur?'selected':''}>${esc(x)}${baseOf(x)!==x?` (สิทธิ์ ${esc(baseOf(x))})`:''}</option>`).join('');
   const teamOpts=(cur)=>`<option value="">— เลือกทีม —</option>`+teams.map(t=>`<option ${t===cur?'selected':''}>${esc(t)}</option>`).join('');
   const modBox=(u,self,pre)=>allModules.map(m=>`<label><input type="checkbox" name="m" value="${m}" ${pre.includes(m)?'checked':''} ${(self||!isAdmin)&&m==='admin'||locked(u)?'disabled':''}>${modTh[m]}</label>`).join('');
@@ -1108,6 +1121,9 @@ async function adminUsers(){
   const viewBox=(u,role)=>`<div class="vteams ${isExec(role)?'':'hide'}" data-view><b>ทีมที่ดูได้</b>${isAdmin?`<label><input type="checkbox" data-allteams ${grantTeams.length&&grantTeams.every(t=>u.viewTeams.includes(t))?'checked':''}>ทุกทีม</label>`:''}${grantTeams.map(t=>`<label><input type="checkbox" name="vt" value="${esc(t)}" ${u.viewTeams.includes(t)?'checked':''} ${isAdmin?'':'disabled'}>${esc(t)}</label>`).join('')}</div>`;
   $('#adm').innerHTML=`<div class="box"><b>วิธีกำหนดสิทธิ์</b><p class="hint" style="margin:6px 0 0">1) ให้พนักงานกด “สมัครสมาชิก” ที่หน้าเข้าสู่ระบบ → 2) คำขอจะขึ้นในกล่อง “รออนุมัติ” ด้านล่าง → 3) เลือก <b>ตำแหน่ง</b> <b>ทีม</b> และ <b>Type</b> แล้วกด อนุมัติ · <b>VP / AVP</b> เห็นและแก้ไขได้เฉพาะทีมที่ Admin ติ๊กใน “ทีมที่ดูได้” · <b>M</b> เห็นทั้งทีมของตัวเอง · <b>AM / Sale Rep.</b> เห็นเฉพาะงานของตัวเอง · การแก้ไขมีผลทันที (ผู้ใช้ต้องรีเฟรชหน้า) และบันทึกใน Audit log · ชื่อที่แสดงของ AM / Sale Rep. ต้องตรงกับชื่อเซลส์ในข้อมูล Prospect จึงจะเห็นดีลของตัวเอง</p></div>
   <div id="tmpbox"></div>`+
+  (forgot.length?`<div class="box" id="fgBox" style="border-color:#e0a82e"><h3>ขอรีเซ็ตรหัสผ่าน (${forgot.length})</h3><p class="hint" style="margin:0 0 8px">ใครก็กดขอจากหน้าเข้าสู่ระบบได้ <b>ติดต่อเจ้าของบัญชีเพื่อยืนยันตัวตนก่อน</b> แล้วส่งรหัสชั่วคราวให้เจ้าของบัญชีโดยตรง</p><div class="tbl"><table><tr><th>ผู้ใช้</th><th>ตำแหน่ง / ทีม</th><th>เวลาที่ขอ</th><th></th></tr>`+
+    forgot.map(u=>`<tr><td><b>${esc(u.name)}</b><div class="hint">${esc(u.id)}</div></td><td>${esc(posName(u))}${u.team?' · '+esc(u.team):''}</td><td>${esc(dmyt(u.resetRequestedAt))}</td>
+     <td><button class="act" data-reset="${esc(u.id)}">รีเซ็ตรหัสผ่าน</button> <button data-nofg="${esc(u.id)}">ปิดคำขอ</button> <span class="hint" data-msg></span></td></tr>`).join('')+`</table></div></div>`:'')+
   (pend.length?`<div class="box" style="border-color:#e0a82e"><h3>รออนุมัติ (${pend.length})</h3><div class="tbl"><table><tr><th>ผู้สมัคร</th><th>ตำแหน่ง</th><th>ทีม</th><th>Type</th><th>เมนูที่ใช้ได้</th><th></th></tr>`+
     pend.map(u=>`<tr data-u="${esc(u.id)}" data-pend="1"><td><b>${esc(u.name)}</b><div class="hint">${esc(u.id)} · สมัคร ${esc(dmyt(u.createdAt))}</div></td>
      <td><select name="role">${roleOpts('Sale Rep.')}</select></td><td><select name="team">${teamOpts('')}</select>${viewBox(u,'Sale Rep.')}</td><td>${typeSel('','Sale Rep.')}</td>
@@ -1130,8 +1146,10 @@ async function adminUsers(){
     if(d.no){ if(!confirm('ปฏิเสธและลบคำขอสมัครของ '+d.no+' ?')) return; const rr=await api('/api/admin/users/'+encodeURIComponent(d.no)+'/reject','POST'); if(rr.status===200) adminUsers(); else say(tr,false,rr.data?.error||'ไม่สำเร็จ'); return }
     if(d.reset){ if(!confirm('ออกรหัสผ่านชั่วคราวให้ '+d.reset+' ?\nรหัสเดิมจะใช้ไม่ได้ทันที และผู้ใช้ต้องตั้งรหัสใหม่เมื่อเข้าครั้งแรก')) return;
       const rr=await api('/api/admin/users/'+encodeURIComponent(d.reset)+'/reset-password','POST');
-      if(rr.status===200) $('#tmpbox').innerHTML=`<div class="box" style="border-color:#2e9d5b"><b>รหัสผ่านชั่วคราวของ ${esc(d.reset)}:</b> <code style="font-size:16px;user-select:all">${esc(rr.data.tempPassword)}</code><p class="hint" style="margin:6px 0 0">แสดงครั้งเดียว — ส่งให้ผู้ใช้ทางช่องทางที่ปลอดภัย ผู้ใช้จะถูกบังคับให้เปลี่ยนรหัสเมื่อเข้าสู่ระบบ</p></div>`;
+      if(rr.status===200){ await adminUsers(); $('#tmpbox').innerHTML=`<div class="box" style="border-color:#2e9d5b"><b>รหัสผ่านชั่วคราวของ ${esc(d.reset)}:</b> <code style="font-size:16px;user-select:all">${esc(rr.data.tempPassword)}</code><p class="hint" style="margin:6px 0 0">แสดงครั้งเดียว — ส่งให้ผู้ใช้ทางช่องทางที่ปลอดภัย ผู้ใช้จะถูกบังคับให้เปลี่ยนรหัสเมื่อเข้าสู่ระบบ</p></div>`; $('#tmpbox').scrollIntoView({block:'center'}) }
       else say(tr,false,rr.data?.error||'ไม่สำเร็จ'); return }
+    if(d.nofg){ if(!confirm('ปิดคำขอรีเซ็ตรหัสผ่านของ '+d.nofg+' ?\nรหัสผ่านเดิมยังใช้ได้ตามปกติ')) return;
+      const rr=await api('/api/admin/users/'+encodeURIComponent(d.nofg)+'/reset-dismiss','POST'); if(rr.status===200){admToast('ปิดคำขอแล้ว'); adminUsers()} else say(tr,false,rr.data?.error||'ไม่สำเร็จ'); return }
     if(d.td){ const from=users.find(x=>x.id===d.td); const cand=users.filter(x=>!x.pending&&x.active&&x.id!==d.td&&!teamless(x.role)&&x.team); const same=cand.filter(x=>x.team===from.team);
       const pick=prompt('โอนดีลที่เปิดอยู่ '+from.openDeals+' รายการของ '+from.name+' ให้ใคร? พิมพ์รหัสผู้ใช้\n\nคนในทีมเดียวกัน: '+same.map(x=>x.id+' ('+x.name+')').join(', '),(same[0]||{}).id||''); if(!pick) return;
       const why=prompt('เหตุผล (บังคับ เก็บใน Audit log)','ลาออก/โอนงาน'); if(!why) return;

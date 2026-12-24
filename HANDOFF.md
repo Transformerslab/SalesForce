@@ -41,6 +41,8 @@
 11. ~~**History Remark + เหตุผล "อื่นๆ" + DD/MM/YYYY + เรียงบริษัทประกัน**~~ **ทำแล้ว** (แก้ใน `sql/05, 07, 08, 09, 11`, `web/app.js`, `test/phase11_test.sql`, `test/e2e/dates-reasons.js`) ดู README หัวข้อ "วันที่และเหตุผล"
     - **วันที่:** API ส่ง `YYYY-MM-DD` เสมอ หน้าเว็บจัดรูปแบบตอนแสดงด้วย `dmy()` / `dmyt()` / `my()` ห้ามแสดงค่าดิบ และห้ามใช้ `<input type="date">` หรือ `type="month"` ตรงๆ (เบราว์เซอร์แสดงตามภาษาเครื่อง) ให้ใช้ `dateBox()` + `wireDates()` และ `monthOpts()` · ข้อความที่ SQL เขียนให้คนอ่านใช้ `_dmy` / `_dmy_ts` / `_my` · `_fmt_ver` เป็นเลขเวอร์ชันกันแก้ชนกัน ห้ามเปลี่ยนรูปแบบ
     - **บริษัทประกัน:** ทุกจุดที่เพิ่มแถวใน `insurers` ต้องเรียก `_ins_resort()` ต่อท้าย
+12. ~~**ลืมรหัสผ่าน**~~ **ทำแล้ว** (`api_forgot_password` ใน `sql/02_core.sql`, `api_admin_reset_dismiss` ใน `sql/03_users.sql`, `profiles.reset_requested_at`, `test/phase12_test.sql`, `test/e2e/password.js`) ดู README หัวข้อ "รหัสผ่าน"
+    - ฟังก์ชันที่เรียกได้ก่อนล็อกอินมีแค่ `api_register_check` และ `api_forgot_password` (มีชุดทดสอบตรวจ) ถ้าเพิ่ม ต้องแก้ทั้ง `sql/99_lockdown.sql` และ `PUBLIC` ใน `web/adapter.js` และห้ามตอบให้รู้ว่ามีบัญชีหรือไม่
 
 ทุกระยะทำครบและใช้งานบน Supabase จริงแล้ว งานถัดไปมาจากคำขอของผู้ใช้
 

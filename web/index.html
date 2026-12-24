@@ -25,7 +25,7 @@
   .sub{margin:-2px 0 8px 52px}.sub .nv{padding:7px 10px;margin-bottom:3px}.sub .nv .lb{font-size:14px;font-weight:500}
   .me{padding:12px 14px;border-top:1px solid #1d2f55;font-size:13px}
   .me .nm{font-weight:600}.me .rl{color:#9fb0d0;font-size:12px;margin-bottom:8px}
-  .me button{background:#1d2f55;color:#fff;border:0;border-radius:8px;padding:6px 10px;cursor:pointer;font:inherit;margin-right:6px}
+  .me button{background:#1d2f55;color:#fff;border:0;border-radius:8px;padding:6px 10px;cursor:pointer;font:inherit;margin:0 6px 6px 0}
   .it-link{color:#9fb0d0;font-size:12px;cursor:pointer;display:block;margin-top:8px}
   .content{flex:1;min-width:0}
   .demo{background:#fff4d6;color:#7a5200;text-align:center;font-size:12px;padding:4px}
@@ -85,7 +85,7 @@ nav{padding:10px}.nv{width:100%;font:inherit;color:#e3eafa;background:transparen
 .me{border-color:#2b4375;padding:16px}.me button{background:#1f3a73}.demo{background:#e8eefb;color:#3a4f7a;font-size:12px}.topbar{padding:20px clamp(16px,3vw,40px);flex-wrap:wrap;gap:8px}.topbar h2{font-size:clamp(23px,3vw,32px);letter-spacing:-.035em}.badge{background:#e9eff9;color:#324a74}
 main{padding:22px clamp(14px,3vw,40px)}.box,.card,.modal,.login{border-radius:15px}.box{padding:18px;overflow:auto}.box h3{font-size:16px}.card{padding:16px}.card .v{font-size:clamp(20px,2vw,30px);letter-spacing:-.035em}.card:first-child{background:#12296b;color:white;border-color:#12296b}.card:first-child .l{color:#cfdcf5}.v,td.n,.badge{font-variant-numeric:tabular-nums}.badge:empty{display:none}
 .filters label,.f label{font-size:12px}.filters{gap:12px}select,input,textarea,.tbl{border-color:#c5d0e4}.tbl{max-width:100%}th,td{padding:9px 11px}th{background:#eef2fa;color:#34476b}.bar{height:7px}.login{margin:clamp(35px,13vh,130px) auto;padding:28px;box-shadow:0 14px 44px #0b1f4a14}.login .logo{background:#12296b;color:#fff}.login .brand{margin-bottom:12px}.login label{font-weight:600}.login .hint{line-height:1.65}button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #3f66c9;outline-offset:2px}
-@media(max-width:800px){aside{width:100%;display:grid;grid-template-columns:1fr auto;height:auto}.brand{padding:10px 14px}.me{grid-column:2;grid-row:1;border:0;padding:8px 12px;text-align:right}.me .rl{margin-bottom:3px}.me button{padding:3px 9px}nav{grid-row:2;grid-column:1/-1;display:flex;gap:8px;padding:4px 12px 8px}.nv{flex:1;margin:0;min-height:38px}.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.login{margin-inline:14px}.filters select,.filters input{min-width:0}.topbar{padding-block:12px}.modal{padding:15px}.grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:800px){aside{width:100%;display:grid;grid-template-columns:1fr auto;height:auto}.brand{padding:10px 14px}.me{grid-column:2;grid-row:1;border:0;padding:8px 12px;text-align:right}.me .rl{margin-bottom:3px}.me button{padding:3px 9px;margin:4px 0 0 6px}nav{grid-row:2;grid-column:1/-1;display:flex;gap:8px;padding:4px 12px 8px}.nv{flex:1;margin:0;min-height:38px}.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.login{margin-inline:14px}.filters select,.filters input{min-width:0}.topbar{padding-block:12px}.modal{padding:15px}.grid{grid-template-columns:minmax(0,1fr)}}
 @media(min-width:490px) and (max-width:800px){.login{margin-inline:auto}}.sNA{background:#e9ecf2;color:#5a6578}</style><style id="prospect-reading">
 .prospect-table-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}.prospect-table-head h3{margin:0}.prospect-table-head label{font-size:13px;color:var(--mute)}.prospect-table-head select{margin-left:6px}
 #tbl.compact :is(th,td):is(:nth-child(2),:nth-child(4),:nth-child(8),:nth-child(9),:nth-child(10),:nth-child(11),:nth-child(14),:nth-child(16),:nth-child(17),:nth-child(18),:nth-child(23),:nth-child(24)){display:none}#tbl.compact td[colspan]{display:table-cell}.card:first-child .hint{color:#d4dff8}#filters select[data-f=prob]{border-color:#9bacc9}.sNA{background:#edf0f6;color:#404e64}
@@ -188,8 +188,18 @@ details.more{grid-column:1/-1;border:1px dashed #c5d0e4;border-radius:10px;paddi
   <label>รหัสผ่าน</label><input id="pw" type="password" value="" autocomplete="current-password">
   <div class="err" id="loginErr"></div>
   <button class="act" id="loginBtn">เข้าสู่ระบบ</button>
-  <p class="hint" style="margin-top:12px">ยังไม่มีบัญชี? <a href="#" id="toReg">สมัครสมาชิก</a> — ผู้ดูแลระบบจะเป็นผู้กำหนดทีมและตำแหน่งให้</p>
+  <p class="hint" style="margin-top:12px"><a href="#" id="toForgot">ลืมรหัสผ่าน?</a></p>
+  <p class="hint" style="margin-top:8px">ยังไม่มีบัญชี? <a href="#" id="toReg">สมัครสมาชิก</a> — ผู้ดูแลระบบจะเป็นผู้กำหนดทีมและตำแหน่งให้</p>
   </div>
+  <div id="fgForm" class="hide">
+    <h3 style="margin:0 0 4px;font-size:16px">ลืมรหัสผ่าน</h3>
+    <p class="hint" style="margin:0 0 8px">ส่งคำขอให้ผู้ดูแลระบบ (Admin) รีเซ็ตรหัสผ่าน คุณจะได้รหัสชั่วคราวจากผู้ดูแลระบบ แล้วตั้งรหัสใหม่เองเมื่อเข้าสู่ระบบ</p>
+    <label for="fgUser">ชื่อผู้ใช้</label><input id="fgUser" maxlength="30" autocomplete="username">
+    <div class="err" id="fgErr" role="alert"></div>
+    <button class="act" id="fgBtn">ส่งคำขอรีเซ็ตรหัสผ่าน</button>
+    <p class="hint" style="margin-top:12px"><a href="#" id="fgBack">← กลับไปเข้าสู่ระบบ</a></p>
+  </div>
+  <div id="fgOk" class="hide"><h3 style="margin:0 0 8px;font-size:16px">รับคำขอแล้ว ✓</h3><p>ถ้าชื่อผู้ใช้ <b id="fgOkUser"></b> ถูกต้องและเปิดใช้งานอยู่ ผู้ดูแลระบบจะเห็นคำขอนี้</p><p>ขั้นต่อไป: ติดต่อผู้ดูแลระบบเพื่อยืนยันตัวตนและรับรหัสชั่วคราว จากนั้นเข้าสู่ระบบด้วยรหัสนั้น ระบบจะให้ตั้งรหัสใหม่ทันที</p><button class="act" id="fgDone">กลับหน้าเข้าสู่ระบบ</button></div>
   <div id="regForm" class="hide">
     <h3 style="margin:0 0 4px;font-size:16px">สมัครสมาชิก</h3>
     <p class="hint" style="margin:0 0 8px">สมัครแล้วต้องรอผู้ดูแลระบบอนุมัติและกำหนดทีม/ตำแหน่งก่อนจึงเข้าใช้งานได้</p>
@@ -208,7 +218,7 @@ details.more{grid-column:1/-1;border:1px dashed #c5d0e4;border-radius:10px;paddi
   <aside>
     <div class="brand"><div class="logo">SF</div><div><b>Sales Force</b><span>Budget &amp; Prospect</span></div></div>
     <nav id="nav" aria-label="เลือกพื้นที่ทำงาน"></nav>
-    <div class="me"><div class="nm" id="meName"></div><div class="rl" id="meRole"></div><button id="out">ออกจากระบบ</button><span class="it-link" id="pwBtn">🔑 เปลี่ยนรหัสผ่าน</span><span class="it-link hide" id="adminLink">⚙ จัดการสิทธิ์ผู้ใช้</span></div>
+    <div class="me"><div class="nm" id="meName"></div><div class="rl" id="meRole"></div><button id="out">ออกจากระบบ</button><button id="pwBtn">เปลี่ยนรหัสผ่าน</button><span class="it-link hide" id="adminLink">⚙ จัดการสิทธิ์ผู้ใช้</span></div>
   </aside>
   <section class="content">
     <div class="topbar"><h2 id="title"></h2><span class="crumb" id="crumb"></span><span class="badge" id="scopeBadge"></span></div>

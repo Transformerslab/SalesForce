@@ -148,6 +148,7 @@
       await sb.auth.signOut();   // ผู้สมัครใหม่ยังไม่ได้รับอนุมัติ ไม่ให้คง session ไว้
       return json(200, { ok: true });
     }],
+    ['POST', /^\/api\/forgot-password$/, (m, b) => rpc('api_forgot_password', { p_username: String(b?.username || '') })],
     ['POST', /^\/api\/me\/password$/, (m, b) => rpc('api_change_password', { p_current: b?.current || '', p_new: b?.new || '' })],
     ['GET', /^\/api\/ui-config$/, () => rpc('api_ui_config')],
     ['GET', /^\/api\/admin\/exports$/, () => rpc('api_admin_exports', {})],
@@ -165,6 +166,7 @@
     ['DELETE', /^\/api\/admin\/users\/([^/]+)$/, (m) => rpc('api_admin_delete_user', { p_id: dec(m[1]) })],
     ['POST', /^\/api\/admin\/users\/([^/]+)\/reject$/, (m) => rpc('api_admin_reject_user', { p_id: dec(m[1]) })],
     ['POST', /^\/api\/admin\/users\/([^/]+)\/reset-password$/, (m) => rpc('api_admin_reset_password', { p_id: dec(m[1]) })],
+    ['POST', /^\/api\/admin\/users\/([^/]+)\/reset-dismiss$/, (m) => rpc('api_admin_reset_dismiss', { p_id: dec(m[1]) })],
     ['GET', /^\/api\/admin\/teams$/, () => rpc('api_admin_teams')],
     ['POST', /^\/api\/admin\/teams$/, (m, b) => rpc('api_admin_create_team', { b: b || {} })],
     ['PUT', /^\/api\/admin\/teams\/([^/]+)$/, (m, b) => rpc('api_admin_update_team', { p_id: dec(m[1]), b: b || {} })],
@@ -210,7 +212,7 @@
     ['POST', /^\/api\/bgt\/clear-sample$/, () => rpc('api_bgt_clear_sample')],
     ['GET', /^\/api\/bgt\/performance$/, (m, b, q) => rpc('api_bgt_performance', { q })]
   ];
-  const PUBLIC = [/^\/api\/login$/, /^\/api\/register$/, /^\/api\/logout$/, /^\/api\/demo-users$/, /^\/api\/me$/];
+  const PUBLIC = [/^\/api\/login$/, /^\/api\/register$/, /^\/api\/forgot-password$/, /^\/api\/logout$/, /^\/api\/demo-users$/, /^\/api\/me$/];
 
   window.fetch = async function (input, init) {
     const url = typeof input === 'string' ? input : (input && input.url) || '';

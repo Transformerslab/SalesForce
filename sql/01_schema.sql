@@ -102,6 +102,8 @@ alter table public.teams drop constraint if exists teams_product_check;
 alter table public.profiles add column if not exists pos_name text;
 -- ระยะที่ 10: สิทธิ์ Export ข้อมูล ให้เป็นรายคนโดย Admin (เริ่มต้น = ไม่ได้ / Admin ได้เสมอ)
 alter table public.profiles add column if not exists can_export boolean not null default false;
+-- เวลาที่ผู้ใช้กด "ลืมรหัสผ่าน" จากหน้าเข้าสู่ระบบ (ระยะที่ 12) null = ไม่มีคำขอค้าง
+alter table public.profiles add column if not exists reset_requested_at timestamptz;
 
 -- ระยะที่ 7: audit แสดงข้อมูลก่อน/หลังแก้ไข
 alter table public.audit_log add column if not exists before jsonb;

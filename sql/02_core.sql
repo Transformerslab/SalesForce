@@ -178,11 +178,30 @@ end $$;
 drop trigger if exists on_auth_user_deleted on auth.users;
 create trigger on_auth_user_deleted after delete on auth.users for each row execute function public._on_auth_user_deleted();
 
+-- รีเซ็ตรหัสผ่านให้ใครได้บ้าง (ระยะที่ 12): ไม่ใช่ตัวเอง และบัญชี Admin / VP / AVP / ผู้มีสิทธิ์ admin ทำได้เฉพาะ Admin
+create or replace function public._can_reset(u public.profiles, t public.profiles) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select 'admin' = any(u.modules) and t.id <> u.id and not t.pending and t.deleted_at is null
+     and (u.role = 'Admin' or not (public._senior_role(t.role) or 'admin' = any(t.modules)))
+$$;
+
+-- "ลืมรหัสผ่าน" จากหน้าเข้าสู่ระบบ (เรียกได้ก่อนล็อกอิน) แค่ฝากคำขอให้ผู้ดูแล ไม่เปลี่ยนรหัสผ่านและไม่รับรหัสใหม่ เพราะผู้ขอยังพิสูจน์ตัวตนไม่ได้
+-- ตอบเหมือนกันทุกกรณี (ไม่บอกว่ามีบัญชีนี้หรือไม่) และบัญชีหนึ่งมีคำขอค้างได้ครั้งละ 1 รายการ
+create or replace function public.api_forgot_password(p_username text) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare un text := lower(btrim(coalesce(p_username, '')));
+begin
+  if un = '' then perform public._fail('PT400', 'กรุณากรอกชื่อผู้ใช้'); end if;
+  update public.profiles set reset_requested_at = now()
+    where username = un and active and not pending and deleted_at is null and reset_requested_at is null;
+  if found then perform public._log(un, 'RESET_REQUEST', un, 'OK', 'ขอรีเซ็ตรหัสผ่านจากหน้าเข้าสู่ระบบ (ยังไม่ได้ยืนยันตัวตน)'); end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
 create or replace function public._me_view(u public.profiles) returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
   select jsonb_build_object('id', u.username, 'name', u.name, 'role', u.role, 'position', coalesce(u.pos_name, u.role), 'team', u.team, 'type', u.sales_type, 'modules', to_jsonb(u.modules),
     'scopeTeams', to_jsonb(public._scope_teams(u)), 'seesAll', public._sees_all(u), 'canExport', public._can_export(u),
     'mustChange', u.must_change,
-    'pending', case when 'admin' = any(u.modules) then (select count(*) from public.profiles where pending) else 0 end)
+    'pending', case when 'admin' = any(u.modules) then (select count(*) from public.profiles where pending) else 0 end,
+    'resetReqs', case when 'admin' = any(u.modules) then (select count(*) from public.profiles p where p.reset_requested_at is not null and p.active and public._can_reset(u, p)) else 0 end)
 $$;
 
 create or replace function public.api_me() returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
@@ -197,6 +216,8 @@ create or replace function public.api_login_ok() returns jsonb language plpgsql 
 declare u public.profiles;
 begin
   u := public._me(true);
+  -- เข้าระบบได้แล้ว = คำขอรีเซ็ตที่ค้างไม่จำเป็นอีก
+  update public.profiles set reset_requested_at = null where id = u.id and reset_requested_at is not null;
   perform public._log(u.username, 'LOGIN', '-', 'OK');
   return public._me_view(u);
 end $$;
@@ -217,7 +238,7 @@ begin
   if pp is not null then perform public._fail('PT400', pp); end if;
   if p_new = p_current then perform public._fail('PT400', 'รหัสผ่านใหม่ต้องต่างจากรหัสเดิม'); end if;
   update auth.users set encrypted_password = extensions.crypt(p_new, extensions.gen_salt('bf')), updated_at = now() where id = u.id;
-  update public.profiles set must_change = false where id = u.id;
+  update public.profiles set must_change = false, reset_requested_at = null where id = u.id;
   -- ออกจากระบบอุปกรณ์อื่นทั้งหมด (คงเซสชันปัจจุบันไว้)
   begin sid := nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'session_id'; exception when others then sid := null; end;
   if sid is not null then delete from auth.sessions where user_id = u.id and id <> sid; end if;
