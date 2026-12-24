@@ -48,7 +48,7 @@ begin
   perform t.ok((select a.before->>'booking_date' is null and a.after->>'booking_date' = '2031-01-05' from public.audit_log a where a.target = pid and a.action = 'UPDATE_PROSPECT' order by a.id desc limit 1), 'audit: Bookingdate ก่อน/หลัง');
   perform t.as_user('p13admin');
   s := public.api_prospects_export('{"team":"T13A"}')->>'csv';
-  perform t.ok(split_part(s, E'\r\n', 1) like '%,Insurer,Bookingdate' and s like '%"AIA","2031-01-05"%', 'Export: คอลัมน์ Bookingdate');
+  perform t.ok(split_part(s, E'\r\n', 1) like '%,Insurer,Bookingdate,%' and s like '%"AIA","2031-01-05",%', 'Export: คอลัมน์ Bookingdate');
   perform public.api_prospect_delete(pid);
   perform t.ok(public.api_admin_prospect_restore(pid)->>'bookingDate' = '2031-01-05', 'ลบแล้วกู้คืน: Bookingdate กลับมา');
   perform t.ok(exists (select 1 from jsonb_array_elements(public.api_admin_backup()->'data'->'tables'->'prospects') e where e->>'id' = pid and e->>'booking_date' = '2031-01-05'), 'ไฟล์สำรองมี Bookingdate');

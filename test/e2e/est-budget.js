@@ -75,12 +75,12 @@ const F = n => `#fm [name=${n}]`, D = n => `#fm [data-dt=${n}]`;
     // ---------- ภาพรวมของคนที่เห็นหลายคน/หลายทีม: ตัวกรอง Team และตารางแยกตามทีม/เซลส์ต้องยังอยู่ ----------
     for (const [un, dev, many] of [['p13vp', null, true], ['p13admin', null, true], ['p13m', devices['iPhone 13'], false]]) {
       const v = await open(browser, un, dev); await go(v, 'prospect'); await ptab(v, 'dash');
-      const heads = () => v.$$eval('#pview .box table th', e => e.map(x => x.textContent).join('|')), tail = '|Deals|EST Premium|FC Premium|FC Comm.|Won|Win rate|เลยกำหนด';
+      const heads = () => v.$$eval('#pview .box:not(#renewBox):not(#lostTo) table th', e => e.map(x => x.textContent).join('|')), tail = '|Deals|EST Premium|FC Premium|FC Comm.|Won|Win rate|เลยกำหนด';
       if (many) {
         ok((await v.textContent('#pview')).includes('แยกตามทีม') && await heads() === 'Team' + tail, un + ': ภาพรวมทุกทีม มีตารางแยกตามทีมครบทุกคอลัมน์');
         await v.selectOption('#dTeam', 'T13A'); await wait(900); ok(await v.inputValue('#dTeam') === 'T13A', un + ': ตัวกรอง Team ยังอยู่และเลือกได้');
       } else ok(!(await v.locator('#dTeam').count()), un + ': มีทีมเดียว ไม่ต้องมีตัวกรอง Team (เหมือนเดิม)');
-      const names = await v.$$eval('#pview .box table td:first-child', e => e.map(x => x.textContent).join(','));
+      const names = await v.$$eval('#pview .box:not(#renewBox):not(#lostTo) table td:first-child', e => e.map(x => x.textContent).join(','));
       ok((await v.textContent('#pview')).includes('แยกตามเซลส์') && await heads() === 'Sales' + tail && names === 'P13 AM,P13 Rep', un + ': ตารางแยกตามเซลส์ครบทุกคอลัมน์');
       ok(!(await v.locator('.mchart').count()) && await v.locator('#dYear').count() === 1 && await fits(v), un + ': ย้ายออกเฉพาะกราฟ ตัวกรองปี/เดือนยังอยู่');
       await v.screenshot({ path: `${SHOT}/overview-${un}.png`, fullPage: true }); await v.context().close();

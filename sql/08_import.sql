@@ -742,7 +742,8 @@ begin
       old_rows := old_rows || jsonb_build_array(to_jsonb(o));
       select coalesce(array_agg(x order by n), '{}') into v_quot from jsonb_array_elements_text(e->'quot') with ordinality a(x, n);
       update public.prospects set month = e->>'month', members = (e->>'members')::int, est_premium = (e->>'est')::numeric, comm_pct = (e->>'comm')::numeric,
-        insurer_quot = v_quot, probability = (e->>'prob')::numeric, booking_date = case when (e->>'prob')::numeric = 1 then booking_date end, remark = e->>'remark', insurer = e->>'insurer', sales = e->>'sales', owner_id = (e->>'ownerId')::uuid,
+        insurer_quot = v_quot, probability = (e->>'prob')::numeric, booking_date = case when (e->>'prob')::numeric = 1 then booking_date end,
+        lost_to = case when (e->>'prob')::numeric = 0 then lost_to else '' end, winback_date = case when (e->>'prob')::numeric = 0 then winback_date end, remark = e->>'remark', insurer = e->>'insurer', sales = e->>'sales', owner_id = (e->>'ownerId')::uuid,
         updated_by = 'นำเข้า #' || bid, updated_at = stamp, batch = bid
         where id = o.id;
       insert into public.prospect_history(prospect_id, at, usr, text) values (o.id, stamp, u.name, 'อัปเดตจากการนำเข้า Excel (batch #' || bid || ')') returning id into hid;
@@ -904,10 +905,10 @@ begin
     for o in select e from jsonb_array_elements(b.old_rows) e loop
       update public.prospects p set (team, month, company, company_en, address_th, address_en, business_type, contact_th, contact_en, tel, mobile, tax_id,
           products, status, sales, owner_id, eff_date, members, est_premium, comm_pct, insurer_quot, probability, remark, insurer, updated_by, updated_at,
-          next_action, next_date, reason, reason_note, booking_date, batch) =
+          next_action, next_date, reason, reason_note, booking_date, lost_to, winback_date, batch) =
         (select x.team, x.month, x.company, x.company_en, x.address_th, x.address_en, x.business_type, x.contact_th, x.contact_en, x.tel, x.mobile, x.tax_id,
           x.products, x.status, x.sales, x.owner_id, x.eff_date, x.members, x.est_premium, x.comm_pct, x.insurer_quot, x.probability, x.remark, x.insurer, x.updated_by, x.updated_at,
-          x.next_action, x.next_date, x.reason, coalesce(x.reason_note, ''), x.booking_date, x.batch from jsonb_populate_record(null::public.prospects, o - 'co_norm' - 'en_norm' - 'tax_digits') x)
+          x.next_action, x.next_date, x.reason, coalesce(x.reason_note, ''), x.booking_date, coalesce(x.lost_to, ''), x.winback_date, x.batch from jsonb_populate_record(null::public.prospects, o - 'co_norm' - 'en_norm' - 'tax_digits') x)
         where p.id = o->>'id';
       get diagnostics n = row_count; restored := restored + n;
     end loop;

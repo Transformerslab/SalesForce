@@ -274,7 +274,7 @@ begin
   -- ===== 9) งานวันนี้ =====
   perform t.as_user('p2a1');
   r := public.api_prospects_today();
-  perform t.ok(r->'counts' = '{"overdue":1,"today":1,"week":1,"nodate":1}'::jsonb and r->'groups'->'overdue'->0->>'company' = 'K เลยกำหนด'
+  perform t.ok((r->'counts') - 'winback' = '{"overdue":1,"today":1,"week":1,"nodate":1}'::jsonb and r->'groups'->'overdue'->0->>'company' = 'K เลยกำหนด'
                and r->'groups'->'nodate'->0->>'company' = 'K ไม่ตั้งวัน', 'งานวันนี้: จัดกลุ่มถูกต้อง (Member เห็นของตัวเอง)');
   perform t.as_user('p2ma');
   r := public.api_prospects_today();
@@ -302,7 +302,7 @@ begin
   perform t.as_user('p2ma');
   r := public.api_prospects_export('{"products":"Group EB"}');
   s := r->>'csv';
-  perform t.ok(left(s, 1) = chr(65279) and split_part(s, E'\r\n', 1) like chr(65279) || 'Team,Month,Company (TH),%,Insurer,Bookingdate' and array_length(string_to_array(s, E'\r\n'), 1) = 3, 'Export: มี BOM, หัวตาราง และ 1 แถวตามตัวกรอง');
+  perform t.ok(left(s, 1) = chr(65279) and split_part(s, E'\r\n', 1) like chr(65279) || 'Team,Month,Company (TH),%,Insurer,Bookingdate,Lost To Broker,Win-back Date,Renewed From' and array_length(string_to_array(s, E'\r\n'), 1) = 3, 'Export: มี BOM, หัวตาราง และ 1 แถวตามตัวกรอง');
   perform t.ok(strpos(s, '"''=SUM(A1)"') > 0 and strpos(s, '"100000","0.1","10000"') > 0 and strpos(s, '"0.25","First Interview"') > 0, 'Export: กันสูตร Excel (ใส่ '' นำหน้า) และตัวเลขไม่มีทศนิยมเกิน');
   reset role;
   perform t.ok(exists (select 1 from public.audit_log where usr = 'p2ma' and action = 'EXPORT' and result = 'OK' and detail = '1 rows')

@@ -184,7 +184,7 @@ const opt=(arr,cur,all='All')=>`<option value="All">${all}</option>`+arr.map(v=>
 let pTab=null, DT='All', DY='All', DM='All';   // ตัวกรองหน้าภาพรวม: ทีม / ปีและเดือนของ Eff. Date
 const refreshView=()=>({today:renderToday,dash:renderDash,list:loadP})[pTab]();
 // ชนิดคอลัมน์ของไฟล์ Export Prospect (คอลัมน์ที่ไม่ระบุ = Text รวมเบอร์โทร/เลขผู้เสียภาษี เพื่อไม่ให้เลข 0 นำหน้าหาย)
-const P_XCOLS={'Month':{t:'plain'},'Company (TH)':{t:'text',w:34},'Company (Eng)':{t:'text',w:30},'Address (TH)':{t:'text',w:30},'Address (Eng)':{t:'text',w:30},'Eff. Date':{t:'date'},'Member':{t:'int'},'EST Premium':{t:'money'},'Comm. %':{t:'pct'},'EST Comm.':{t:'money'},'Insurer - Quotations':{t:'text',w:22},'% Probability':{t:'pct0',w:14},'Stage':{t:'text',w:20},'Remark / Action':{t:'text',w:40},'Next Action':{t:'text',w:28},'Next Date':{t:'date'},'Reason':{t:'text',w:26},'Reason Detail':{t:'text',w:34},'FC Prem':{t:'money'},'FC Comm.':{t:'money'},'Bookingdate':{t:'date'}};
+const P_XCOLS={'Month':{t:'plain'},'Company (TH)':{t:'text',w:34},'Company (Eng)':{t:'text',w:30},'Address (TH)':{t:'text',w:30},'Address (Eng)':{t:'text',w:30},'Eff. Date':{t:'date'},'Member':{t:'int'},'EST Premium':{t:'money'},'Comm. %':{t:'pct'},'EST Comm.':{t:'money'},'Insurer - Quotations':{t:'text',w:22},'% Probability':{t:'pct0',w:14},'Stage':{t:'text',w:20},'Remark / Action':{t:'text',w:40},'Next Action':{t:'text',w:28},'Next Date':{t:'date'},'Reason':{t:'text',w:26},'Reason Detail':{t:'text',w:34},'FC Prem':{t:'money'},'FC Comm.':{t:'money'},'Bookingdate':{t:'date'},'Lost To Broker':{t:'text',w:26},'Win-back Date':{t:'date'},'Renewed From':{t:'text',w:14}};
 const xname=n=>{const d=new Date(),z=v=>String(v).padStart(2,'0'); return `${n}-${z(d.getDate())}-${z(d.getMonth()+1)}-${d.getFullYear()}.xlsx`};
 async function renderProspect(){
   const r=await api('/api/prospects/meta'); if(r.status!==200){$('#page').innerHTML=`<div class="box err">${esc(r.data?.error||'เปิดไม่ได้')}</div>`;return}
@@ -204,26 +204,35 @@ async function renderToday(){
   const r=await api('/api/prospects/today'); const v=$('#pview'); if(!v) return;
   if(r.status!==200){v.innerHTML=`<div class="box err">${esc(r.data?.error||'โหลดไม่สำเร็จ')}</div>`;return}
   const d=r.data; TODAY=d.today; $('#scopeBadge').textContent='ขอบเขตข้อมูล: '+scopeText();
-  const all=[...d.groups.overdue,...d.groups.today,...d.groups.week]; window._items=Object.fromEntries(all.map(p=>[p.id,p]));
+  const wb=d.groups.winback||[], nWb=d.counts.winback||0, all=[...d.groups.overdue,...d.groups.today,...d.groups.week,...wb]; window._items=Object.fromEntries(all.map(p=>[p.id,p]));
   const who=isSales(me.role)?'ของฉัน':me.role==='M'?'ของทีม '+me.team:isExec(me.role)&&!me.seesAll?'ของทีมที่ได้รับสิทธิ์':'ของทุกทีม';
   const card=(p,cls)=>`<div class="tk ${cls}"><div class="tk-h"><b>${esc(p.company)}</b><span class="tag ${stageCls(p.probability)}">${esc(p.probability<0?'Non-active':Math.round(p.probability*100)+'%')}</span></div>
     <div class="tk-m">${!isSales(me.role)?esc(p.sales)+' · ':''}${esc(p.products)} · ${esc(p.status)} · EST ${thb(p.estPremium)}${p.effDate?' · Eff. '+esc(dmy(p.effDate)):''}</div>
-    ${(p.contactTh||p.contactEn||p.tel||p.mobile)?`<div class="tk-m">${esc([p.contactTh,p.contactEn].filter(Boolean).join(' / '))}${p.tel?' · Tel '+esc(p.tel):''}${p.mobile?' · '+esc(p.mobile):''}</div>`:''}
+    ${(p.contactTh||p.contactEn||p.tel||p.mobile)?`<div class="tk-m">${esc([[p.contactTh,p.contactEn].filter(Boolean).join(' / '),p.tel?'Tel '+p.tel:'',p.mobile].filter(Boolean).join(' · '))}</div>`:''}
     <div class="tk-n">${dueBadge(p)}${p.nextAction?` <span>${esc(p.nextAction)}</span>`:''}</div>
     ${p.remark?`<div class="tk-m">“${esc(p.remark)}”</div>`:''}
     <div class="tk-a"><span class="lbl">ตั้งวันติดตามใหม่:</span>${[3,7,14].map(n=>`<button type="button" class="snz" data-snz="${n}" data-id="${esc(p.id)}">+${n} วัน</button>`).join('')}<button type="button" class="act go" data-edit="${esc(p.id)}">อัปเดต</button></div></div>`;
   const sec=(k,title,cls,list,more)=>list.length?`<div class="tkh ${cls}">${title}<span class="n">${d.counts[k]}</span></div><div class="tklist">${list.map(p=>card(p,cls)).join('')}</div>${d.counts[k]>list.length?`<p class="hint">แสดง ${list.length} จาก ${d.counts[k]} รายการ — ดูทั้งหมดที่แท็บ "รายการทั้งหมด"</p>`:''}`:'';
+  // ลูกค้าที่ไม่ต่ออายุและถึงเวลาตามกลับ (ระยะที่ 14)
+  const wbCard=p=>`<div class="tk wb"><div class="tk-h"><b>${esc(p.company)}</b><span class="tag ${stageCls(0)}">${p.status==='Renew Business'?'ไม่ต่ออายุ':'Lose'}</span></div>
+    <div class="tk-m">${!isSales(me.role)?esc(p.sales)+' · ':''}${esc(p.products)} · EST ${thb(p.estPremium)} · Eff. ${esc(dmy(p.effDate))||'—'}</div>
+    <div class="tk-m">เหตุผล: ${esc(p.reason||'ไม่ระบุ')}${p.reasonNote?' — '+esc(p.reasonNote):''}${p.lostTo?' · ย้ายไป <b>'+esc(p.lostTo)+'</b>':''}</div>
+    ${(p.contactTh||p.contactEn||p.tel||p.mobile)?`<div class="tk-m">${esc([[p.contactTh,p.contactEn].filter(Boolean).join(' / '),p.tel?'Tel '+p.tel:'',p.mobile].filter(Boolean).join(' · '))}</div>`:''}
+    <div class="tk-n">วันตามกลับ ${esc(dmy(p.winbackDate))}</div>
+    <div class="tk-a"><span class="lbl">เลื่อนวันตามกลับ:</span>${[7,30,90].map(n=>`<button type="button" class="snz" data-wbz="${n}" data-id="${esc(p.id)}">+${n} วัน</button>`).join('')}${p.canEdit&&p.effDate?`<button type="button" class="act go" data-renew="${esc(p.id)}">เสนอใหม่ปีถัดไป</button>`:''}<button type="button" class="sec" data-edit="${esc(p.id)}">ดู/แก้ไข</button></div></div>`;
+  const wbSec=nWb?`<div class="tkh wb">ถึงเวลาตามลูกค้ากลับ<span class="n">${nWb}</span></div><div class="tklist">${wb.map(wbCard).join('')}</div>`:'';
   const total=d.counts.overdue+d.counts.today+d.counts.week;
   v.innerHTML=`<p class="scope">งานติดตาม${who}</p>
    <div class="sumcards"><div class="card over"><div class="l">เลยกำหนด</div><div class="v">${d.counts.overdue}</div></div><div class="card today"><div class="l">ถึงกำหนดวันนี้</div><div class="v">${d.counts.today}</div></div>
     <div class="card"><div class="l">ภายใน 7 วัน</div><div class="v">${d.counts.week}</div></div></div>
    <div id="tkErr" class="err"></div>
-   ${total===0?'<div class="box empty"><b>ไม่มีงานค้างติดตาม 🎉</b>ไม่มีดีลที่เลยกำหนด ถึงกำหนดวันนี้ หรือภายใน 7 วัน</div>':
-     sec('overdue','เลยกำหนด','over',d.groups.overdue)+sec('today','ถึงกำหนดวันนี้','today',d.groups.today)+sec('week','ภายใน 7 วัน','wk',d.groups.week)}`;
+   ${total===0&&nWb?'':total===0?'<div class="box empty"><b>ไม่มีงานค้างติดตาม 🎉</b>ไม่มีดีลที่เลยกำหนด ถึงกำหนดวันนี้ หรือภายใน 7 วัน</div>':
+     sec('overdue','เลยกำหนด','over',d.groups.overdue)+sec('today','ถึงกำหนดวันนี้','today',d.groups.today)+sec('week','ภายใน 7 วัน','wk',d.groups.week)}${wbSec}`;
   v.onclick=async e=>{const b=e.target.closest('button'); if(!b) return;
     if(b.dataset.edit) return openForm(window._items[b.dataset.edit]);
-    if(b.dataset.snz){ const p=window._items[b.dataset.id]; b.disabled=true;
-      const rr=await api('/api/prospects/'+encodeURIComponent(p.id),'PUT',{...p,nextDate:addDays(+b.dataset.snz),updatedAt:p.updatedAt??''});
+    if(b.dataset.renew) return openForm(renewDraft(window._items[b.dataset.renew]));
+    if(b.dataset.snz||b.dataset.wbz){ const p=window._items[b.dataset.id]; b.disabled=true;
+      const rr=await api('/api/prospects/'+encodeURIComponent(p.id),'PUT',{...p,...(b.dataset.snz?{nextDate:addDays(+b.dataset.snz)}:{winbackDate:addDays(+b.dataset.wbz)}),updatedAt:p.updatedAt??''});
       if(rr.status===200) renderToday(); else {$('#tkErr').textContent=rr.data?.error||('บันทึกไม่สำเร็จ ('+rr.status+')'); b.disabled=false} } };
 }
 // ---------- ภาพรวม (Dashboard) ----------
@@ -237,6 +246,16 @@ function chartsHTML(d){
   const monthCols=d.months.map(m=>`<div class="mc" title="${mName(m.month)}: EST ${num(m.estPremium)} · Won ${num(m.wonPremium)} · ${num(m.deals)} ดีล"><div class="v">${fm(m.estPremium)}</div><div class="bar2" style="height:${Math.max(2,m.estPremium/maxM*130)}px"><i style="height:${m.estPremium?Math.min(100,m.wonPremium/m.estPremium*100):0}%"></i></div><div class="m">${mName(m.month)}</div></div>`).join('');
   return `<div class="dgrid"><div class="box"><h3>Pipeline ตามสถานะ</h3>${stageRows}<p class="note">แถบ = EST Premium ของแต่ละสถานะ · ตัวเลขขวา = จำนวนดีลและยอด EST</p></div>
     <div class="box"><h3>EST Premium รายเดือน (ตาม Eff. Date)</h3><div class="mchart">${monthCols||'<div class="empty">ไม่มีข้อมูล</div>'}</div><div class="lg"><span>EST Premium</span><span class="w">ส่วนที่ Won แล้ว</span></div></div></div>`;
+}
+// สรุปการต่ออายุ (หน้าภาพรวม) นับเฉพาะเคส Status = Renew Business
+function renewalHTML(w,by){
+  const t=w?.total; if(!t||t.renewed+t.lost+t.pending===0) return '';
+  const pc=x=>x==null?'—':x+'%', maxR=Math.max(1,...w.reasons.map(x=>x.deals));
+  const row=(x,b)=>`<tr${b?' class="tot"':''}><td>${b?'<b>รวม</b>':esc(x.name)}</td><td class="n">${num(x.renewed)}</td><td class="n">${num(x.lost)}</td><td class="n">${num(x.pending)}</td><td class="n"><b>${pc(x.rate)}</b></td><td class="n">${num(x.renewedEst)}</td><td class="n">${num(x.lostEst)}</td></tr>`;
+  return `<div class="box" id="renewBox"><h3>การต่ออายุ (เฉพาะ Renew Business)</h3><div class="tbl"><table><tr><th>${by==='team'?'Team':'Sales'}</th><th class="n">ต่อแล้ว</th><th class="n">ไม่ต่อ</th><th class="n">กำลังติดตาม</th><th class="n">อัตราต่ออายุ</th><th class="n">เบี้ยที่ต่อได้</th><th class="n">เบี้ยที่เสียไป</th></tr>${w.by.map(x=>row(x)).join('')}${row(t,true)}</table></div>
+    <p class="note">อัตราต่ออายุ = ต่อแล้ว (Won) ÷ (ต่อแล้ว + ไม่ต่อ (Lose)) ไม่รวมเคสที่กำลังติดตาม</p></div>
+   ${t.lost?`<div class="dgrid"><div class="box" id="lostWhy"><h3>เหตุผลที่ไม่ต่ออายุ</h3>${w.reasons.map(x=>`<div class="frow s0"><div class="nm">${esc(x.name)}</div><div><div class="bw"><i style="width:${x.deals/maxR*100}%"></i></div></div><div class="vl"><b>${num(x.deals)}</b> เคส<br><span class="hint">${fm(x.est)}</span></div></div>`).join('')}</div>
+    <div class="box" id="lostTo"><h3>ย้ายไป Broker ไหน</h3>${w.brokers.length?`<div class="tbl"><table><tr><th>Broker</th><th class="n">เคส</th><th class="n">เบี้ยที่เสียไป</th></tr>${w.brokers.map(x=>`<tr><td>${esc(x.name)}</td><td class="n">${num(x.deals)}</td><td class="n">${num(x.est)}</td></tr>`).join('')}</table></div>`:'<p class="hint">ยังไม่มีเคสที่ระบุชื่อ Broker</p>'}</div></div>`:''}`;
 }
 async function renderDash(){
   const v=$('#pview'); if(!v) return;
@@ -257,6 +276,7 @@ async function renderDash(){
     <div class="card"><div class="l">Win rate</div><div class="v">${k.winRate==null?'—':k.winRate+'%'}</div><div class="csub">Won ${num(k.wonDeals)} / Lose ${num(k.loseDeals)}</div></div>
     <div class="card over act-card" data-gol="overdue"><div class="l">งานเลยกำหนด</div><div class="v">${num(k.overdue)}</div><div class="csub">แตะเพื่อดูรายการ</div></div></div>
    ${bd}
+   ${renewalHTML(d.renewal,d.by)}
    <p class="note">วิธีคิด: FC Premium = EST Premium × %Probability (Non-active นับ 0) และ FC Comm. = EST Comm. × %Probability — <b>คำนวณจากสูตรนี้เสมอ ไม่ใช้ค่า FC ที่พิมพ์ใน Excel</b> · Win rate = Won ÷ (Won + Lose) นับตามจำนวนดีล ไม่รวมดีลที่ยังเปิดอยู่และ Non-active</p>`;
   if($('#dTeam')) $('#dTeam').onchange=e=>{DT=e.target.value; renderDash()};
   $('#dYear').onchange=e=>{DY=e.target.value; renderDash()}; $('#dMonth').onchange=e=>{DM=e.target.value; renderDash()};
@@ -303,6 +323,9 @@ function renderProspectList(){
   loadP();
 }
 const bookCell=p=>p.probability!==1?'':p.bookingDate?esc(dmy(p.bookingDate)):'<span class="due none">ยังไม่ใส่</span>';
+const canRenew=p=>p.canEdit&&p.effDate&&!p.renewedTo;
+const renewBtns=p=>canRenew(p)?` <button type="button" class="sec rn" data-renew="${esc(p.id)}">${p.probability===0?'เสนอใหม่ปีถัดไป':'ต่ออายุ'}</button>${p.probability===0?'':` <button type="button" class="sec rn" data-norenew="${esc(p.id)}">ไม่ต่ออายุ</button>`}`:'';
+const renewInfo=p=>(p.renewedFrom?`<div class="nxa">ต่อจากเคส ${esc(p.renewedFrom)}</div>`:'')+(p.renewedTo?`<div class="nxa">เคสปีถัดไป: ${esc(p.renewedTo)}</div>`:'');
 function nextCell(p){
   let h='';
   if(p.tracked){
@@ -314,6 +337,8 @@ function nextCell(p){
   if(p.nextAction) h+=`<div class="nxa" title="${esc(p.nextAction)}">${esc(p.nextAction)}</div>`;
   const rs=p.reason?p.reason+(p.reasonNote?' — '+p.reasonNote:''):'';
   if(rs) h+=`<div class="nxa" title="${esc(rs)}">เหตุผล: ${esc(rs)}</div>`;
+  if(p.lostTo) h+=`<div class="nxa" title="${esc(p.lostTo)}">ย้ายไป: ${esc(p.lostTo)}</div>`;
+  if(p.winbackDate) h+=`<div class="nxa">ตามกลับ ${esc(dmy(p.winbackDate))}</div>`;
   return h;
 }
 const qs=()=>new URLSearchParams({...F,sort,dir,page,pageSize:50}).toString();
@@ -341,20 +366,20 @@ async function loadP(keepCharts){
   $('#monBody').innerHTML='<table><tr><th>Month</th><th class="n">Deals</th><th class="n">EST Premium</th><th class="n">FC Premium</th><th class="n">FC Comm.</th></tr>'+d.monthly.filter(m=>m.deals>0).map(m=>`<tr><td>${esc(m.month)}</td><td class="n">${num(m.deals)}</td><td class="n">${num(m.estPremium)}</td><td class="n">${num(m.fcPremium)}</td><td class="n">${num(m.fcComm)}</td></tr>`).join('')+'</table>';
   const th=(k,l,cls='')=>`<th class="${cls}" ${k?`data-s="${k}" style="cursor:pointer"`:''}>${l}${sort===k?(dir==='asc'?' ▲':' ▼'):''}</th>`;
   $('#tbl').innerHTML=`<tr>${th('team','Team')}<th>Month</th>${th('company','Company (TH / Eng)')}<th>Business Type</th><th>Contact Person</th><th>Tel</th><th>Mobile</th><th>Tax ID</th><th>Address</th><th>Products</th><th>Status</th><th>Sales</th><th>Eff. Date</th><th class="n">Member</th>${th('estPremium','EST Premium','n')}<th class="n">Comm.%</th><th class="n">EST Comm.</th><th>Insurer - Quotations</th>${th('probability','% Probability')}<th>Remark / Action</th>${th('nextDate','ติดตามถัดไป')}<th class="n fc">FC Prem</th><th class="n fc">FC Comm.</th><th>Insurer</th><th>Bookingdate</th><th></th></tr>`+
-   (d.items.length?d.items.map(p=>`<tr><td>${esc(p.team)}</td><td>${esc(p.month)}</td><td class="co" title="${esc(p.company+(p.companyEn?' / '+p.companyEn:''))}">${esc(p.company)}${p.companyEn?`<div class="nxa">${esc(p.companyEn)}</div>`:''}</td>
+   (d.items.length?d.items.map(p=>`<tr><td>${esc(p.team)}</td><td>${esc(p.month)}</td><td class="co" title="${esc(p.company+(p.companyEn?' / '+p.companyEn:''))}">${esc(p.company)}${p.companyEn?`<div class="nxa">${esc(p.companyEn)}</div>`:''}${renewInfo(p)}</td>
      <td class="co" title="${esc(p.businessType)}">${esc(p.businessType)}</td><td>${esc(p.contactTh)}${p.contactEn?`<div class="nxa">${esc(p.contactEn)}</div>`:''}</td><td>${esc(p.tel)}</td><td>${esc(p.mobile)}</td><td>${esc(p.taxId)}</td>
      <td class="co" title="${esc([p.addressTh,p.addressEn].filter(Boolean).join('\n'))}">${esc(p.addressTh)}${p.addressEn?`<div class="nxa">${esc(p.addressEn)}</div>`:''}</td><td>${esc(p.products)}</td><td>${esc(p.status)}</td><td>${esc(p.sales)}</td><td>${esc(dmy(p.effDate))}</td><td class="n">${num(p.members)}</td>
      <td class="n">${num(p.estPremium)}</td><td class="n">${(p.commPct*100).toFixed(1)}%</td><td class="n">${num(p.estComm)}</td><td>${esc((p.insurerQuot||[]).join(' / '))}</td>
      <td>${p.canEdit?`<select data-prob="${esc(p.id)}" class="tag ${stageCls(p.probability)}">${PM.probabilities.map(v=>`<option value="${v.value}" ${v.value===p.probability?'selected':''}>${esc(stageOption(v))}</option>`).join('')}</select>`:`<span class="tag ${stageCls(p.probability)}">${esc(probLabel(p.probability))}</span>`}</td>
      <td class="co" title="${esc(p.remark)}">${esc(p.remark)}</td><td>${nextCell(p)}</td><td class="n fc">${num(p.fcPrem)}</td><td class="n fc">${num(p.fcComm)}</td><td>${esc(p.insurer||'')}</td><td>${bookCell(p)}</td>
-     <td>${p.canEdit?`<button class="sec" data-edit="${esc(p.id)}">แก้ไข</button>`:''}${p.canDelete?` <button class="sec" data-del="${esc(p.id)}">ลบ</button>`:''}</td></tr>`).join(''):'<tr><td colspan="26" class="hint">ไม่พบรายการตามตัวกรอง</td></tr>');
+     <td>${p.canEdit?`<button class="sec" data-edit="${esc(p.id)}">แก้ไข</button>`:''}${p.canDelete?` <button class="sec" data-del="${esc(p.id)}">ลบ</button>`:''}${renewBtns(p)}</td></tr>`).join(''):'<tr><td colspan="26" class="hint">ไม่พบรายการตามตัวกรอง</td></tr>');
   $('#pcards').innerHTML=d.items.length?d.items.map(p=>`<div class="pc"><div class="pc-h"><b>${esc(p.company)}</b><span class="hint">${esc(p.team)}${!isSales(me.role)?' · '+esc(p.sales):''}</span></div>
-    ${p.companyEn?`<div class="pc-m">${esc(p.companyEn)}</div>`:''}
+    ${p.companyEn?`<div class="pc-m">${esc(p.companyEn)}</div>`:''}${renewInfo(p)}
     <div class="pc-m">${esc(p.products)} · ${esc(p.status)}${p.month?' · เดือน '+esc(p.month):''}${p.businessType?'<br>ธุรกิจ: '+esc(p.businessType):''}<br>EST ${thb(p.estPremium)} · FC ${thb(p.fcPrem)}${p.probability===1?'<br>Bookingdate: '+bookCell(p):''}</div>
     ${(p.contactTh||p.contactEn||p.tel||p.mobile||p.taxId||p.addressTh||p.addressEn)?`<div class="pc-m">${[p.contactTh,p.contactEn].filter(Boolean).length?'ผู้ติดต่อ: '+esc([p.contactTh,p.contactEn].filter(Boolean).join(' / '))+'<br>':''}${p.tel?'Tel: <a href="tel:'+esc(p.tel)+'">'+esc(p.tel)+'</a>':''}${p.tel&&p.mobile?' · ':''}${p.mobile?'Mobile: <a href="tel:'+esc(p.mobile)+'">'+esc(p.mobile)+'</a>':''}${(p.tel||p.mobile)&&p.taxId?'<br>':''}${p.taxId?'Tax ID: '+esc(p.taxId):''}${p.addressTh||p.addressEn?'<br>ที่อยู่: '+esc([p.addressTh,p.addressEn].filter(Boolean).join(' / ')):''}</div>`:''}
     <div class="pc-s">${p.canEdit?`<select data-prob="${esc(p.id)}" class="tag ${stageCls(p.probability)}">${PM.probabilities.map(v=>`<option value="${v.value}" ${v.value===p.probability?'selected':''}>${esc(stageOption(v))}</option>`).join('')}</select>`:`<span class="tag ${stageCls(p.probability)}">${esc(probLabel(p.probability))}</span>`}${nextCell(p)}</div>
     ${p.remark?`<div class="pc-m">“${esc(p.remark)}”</div>`:''}
-    <div class="pc-a">${p.canEdit?`<button class="sec" data-edit="${esc(p.id)}">แก้ไข</button>`:''}${p.canDelete?`<button class="sec" data-del="${esc(p.id)}">ลบ</button>`:''}</div></div>`).join(''):'<div class="box empty">ไม่พบรายการตามตัวกรอง</div>';
+    <div class="pc-a">${p.canEdit?`<button class="sec" data-edit="${esc(p.id)}">แก้ไข</button>`:''}${p.canDelete?`<button class="sec" data-del="${esc(p.id)}">ลบ</button>`:''}${renewBtns(p)}</div></div>`).join(''):'<div class="box empty">ไม่พบรายการตามตัวกรอง</div>';
   const pages=Math.max(1,Math.ceil(d.total/d.pageSize));
   $('#pager').innerHTML=`<button class="sec" id="pv" ${page<=1?'disabled':''}>ก่อนหน้า</button> หน้า ${page}/${pages} <button class="sec" id="nx" ${page>=pages?'disabled':''}>ถัดไป</button>`;
   $('#pv').onclick=()=>{page--;loadP(true)}; $('#nx').onclick=()=>{page++;loadP(true)};
@@ -362,6 +387,8 @@ async function loadP(keepCharts){
   const listClick=async e=>{const t=e.target;
     if(t.dataset.s){ if(sort===t.dataset.s) dir=dir==='asc'?'desc':'asc'; else{sort=t.dataset.s;dir='asc'} return loadP(true) }
     if(t.dataset.edit) openForm(window._items[t.dataset.edit]);
+    if(t.dataset.renew) return openForm(renewDraft(window._items[t.dataset.renew]));
+    if(t.dataset.norenew) return lostForm(window._items[t.dataset.norenew]);
     if(t.dataset.del && confirm('ลบรายการนี้?\n(Admin กู้คืนได้จากเมนู จัดการสิทธิ์ > ดีลที่ถูกลบ)')){const r=await api('/api/prospects/'+encodeURIComponent(t.dataset.del),'DELETE'); if(r.status===200) loadP(); else $('#listErr').textContent=r.data?.error||'ลบไม่สำเร็จ'}};
   $('#tbl').onclick=listClick; $('#pcards').onclick=listClick;
   const listChange=async e=>{const id=e.target.dataset.prob; if(!id) return; const p=window._items[id]; const np=parseFloat(e.target.value); const resetSel=()=>{e.target.value=String(p.probability)};
@@ -395,12 +422,61 @@ function dupPopup(list,block,entered){
   });
 }
 const OTHER='อื่นๆ';   // เหตุผลที่ต้องพิมพ์รายละเอียด (ฐานข้อมูลบังคับซ้ำใน _p_parse)
+// ---------- ต่ออายุ / ไม่ต่ออายุ (ระยะที่ 14): สร้างเคสใหม่ของปีถัดไป เคสเดิมไม่ถูกแก้ ----------
+const nextYear=iso=>(+iso.slice(0,4)+1)+(iso.slice(4)==='-02-29'?'-02-28':iso.slice(4));
+function renewDraft(p,eff){
+  const e=eff||nextYear(p.effDate);
+  return {...p,id:'',renewedFrom:p.id,srcEff:p.effDate,srcProb:p.probability,renewedTo:'',effDate:e,month:String(+e.slice(5,7)),status:p.probability===0?'New Business':'Renew Business',probability:0.25,
+    insurerQuot:(p.insurerQuot||[]).filter(i=>PM.insurers.includes(i)),insurer:'',bookingDate:'',remark:'',nextAction:'',nextDate:addDays(7),reason:'',reasonNote:'',lostTo:'',winbackDate:'',history:[],updatedAt:''};
+}
+// เคสเดิมยังไม่ปิด: เตือนว่าเคสนั้นยังค้างอยู่ ต้องปิดผลของปีนั้นแยกต่างหาก
+const openNote=(id,eff,pr,lost)=>pr===0||pr===1?'':`<p class="warnbox" id="openNote">เคส ${esc(id)} (ปี ${esc(eff.slice(0,4))}) ยังไม่ปิด (${pr<0?'Non-active':Math.round(pr*100)+'%'}) ${lost?`ถ้าลูกค้าไม่ได้ทำกรมธรรม์ปี ${esc(eff.slice(0,4))} กับเรา ให้กดยกเลิก แล้วเปลี่ยนเคสนั้นเป็น 0% (Lose) แทน`:'อย่าลืมปรับเป็น Won หรือ Lose ตามผลจริงของปีนั้นด้วย'}</p>`;
+function lostForm(p){
+  const d=renewDraft(p), y=d.effDate.slice(0,4);
+  $('#modalHost').innerHTML=`<div class="modalbg"><div class="modal" style="max-width:620px"><h2>ไม่ต่ออายุปี ${y}</h2>
+   <p style="margin:0 0 4px"><b>${esc(p.company)}</b> · ${esc(p.products)} · EST ${thb(p.estPremium)}</p>
+   <p class="hint" style="margin:0 0 12px">ระบบจะบันทึกเป็นเคสปี ${y} สถานะ Lose ส่วนเคส ${esc(p.id)} (Eff. Date ${esc(dmy(p.effDate))}) และยอดของปีนั้นไม่เปลี่ยน</p>${openNote(p.id,p.effDate,p.probability,true)}
+   <form class="grid" id="lf" autocomplete="off">
+    <div class="f two"><label>เหตุผลที่ไม่ต่ออายุ *</label><select name="reason"><option value="">— เลือกเหตุผล —</option>${PM.loseReasons.map(x=>`<option>${esc(x)}</option>`).join('')}</select></div>
+    <div class="f"><label>Eff. Date รอบใหม่ *</label>${dateBox('effDate',d.effDate,'Eff. Date รอบใหม่')}</div>
+    <div class="f full hide" id="lfNote"><label>ระบุเหตุผล (อื่นๆ) *</label><input name="reasonNote" maxlength="200" placeholder="อื่นๆ คืออะไร"></div>
+    <div class="f two"><label>ย้ายไป Broker ไหน (ถ้าทราบ)</label><input name="lostTo" maxlength="200" placeholder="ชื่อ Broker หรือบริษัทที่ลูกค้าย้ายไป"></div>
+    <div class="f"><label>วันตามกลับ (ถ้าต้องการ)</label>${dateBox('winbackDate','','วันตามกลับ')}</div>
+    <div class="f full"><label>Remark</label><textarea name="remark" rows="2" maxlength="1000"></textarea><span class="hint">ถ้าใส่วันตามกลับ เคสจะขึ้นในแท็บ "งานวันนี้" ล่วงหน้า 7 วัน แนะนำให้ตั้งก่อนครบอายุรอบหน้าราว 3 เดือน</span></div>
+    <div class="err full" id="lfe"></div></form>
+   <div class="row-end"><button class="sec" id="lfNo">ยกเลิก</button><button class="act" id="lfOk">บันทึกไม่ต่ออายุ</button></div></div></div>`;
+  const f=$('#lf'); wireDates(f);
+  f.reason.onchange=()=>$('#lfNote').classList.toggle('hide',f.reason.value!==OTHER);
+  $('#lfNo').onclick=()=>$('#modalHost').innerHTML='';
+  $('#lfOk').onclick=async()=>{
+    if(!f.reportValidity()) return;
+    if(!f.reason.value) return alertBox('ยังบันทึกไม่ได้','กรุณาเลือกเหตุผลที่ไม่ต่ออายุ',f.reason);
+    if(f.reason.value===OTHER&&!f.reasonNote.value.trim()) return alertBox('กรุณาใส่เหตุผล','เลือกเหตุผล "อื่นๆ" ต้องระบุด้วยว่าคืออะไร จึงจะบันทึกได้',f.reasonNote);
+    if(!f.effDate.value) return alertBox('ยังบันทึกไม่ได้','กรุณาใส่ Eff. Date รอบใหม่',f.querySelector('[data-dt=effDate]'));
+    const b=$('#lfOk'); b.disabled=true;
+    const r=await api('/api/prospects','POST',{...d,effDate:f.effDate.value,month:String(+f.effDate.value.slice(5,7)),status:'Renew Business',probability:0,nextDate:'',reason:f.reason.value,reasonNote:f.reason.value===OTHER?f.reasonNote.value:'',lostTo:f.lostTo.value,winbackDate:f.winbackDate.value,remark:f.remark.value});
+    if(r.status===200){$('#modalHost').innerHTML='';refreshView()} else {b.disabled=false; $('#lfe').textContent=r.data?.error||('บันทึกไม่สำเร็จ ('+r.status+')')}
+  };
+}
+// แก้ปีของ Eff. Date ในเคสเดิม -> ถามก่อนว่าต่ออายุหรือแก้วันที่ผิด (คืน 'renew' | 'fix' | null)
+function yearPopup(d,eff){
+  return new Promise(res=>{
+    const y0=d.effDate.slice(0,4), y1=eff.slice(0,4), host=document.createElement('div'); host.className='modalbg'; host.id='yearBg'; host.style.zIndex=3000; host.setAttribute('role','alertdialog'); host.setAttribute('aria-modal','true'); host.setAttribute('aria-labelledby','yearT');
+    host.innerHTML=`<div class="modal alertm" style="max-width:520px"><h2 id="yearT">⚠ เปลี่ยนปีจาก ${y0} เป็น ${y1}</h2>
+      <p>ถ้าแก้ปีในเคสเดิม <b>ยอด EST และ Budget ของปี ${y0} จะหายไป</b></p>
+      ${d.renewedTo?`<p>เคสนี้มีเคสปีถัดไปอยู่แล้ว: <b>${esc(d.renewedTo)}</b></p>`:`<p>ถ้าลูกค้าต่ออายุ ให้เลือก "ต่ออายุ" ระบบจะสร้างเคสปี ${y1} ให้ และเก็บเคสปี ${y0} ไว้เหมือนเดิม</p>`}
+      <div class="row-end" style="flex-wrap:wrap"><button type="button" class="sec" id="yrNo">ยกเลิก</button><button type="button" class="sec" id="yrFix">ใส่ปีผิด แก้ในเคสเดิม</button>${d.renewedTo?'':`<button type="button" class="act" id="yrNew">ต่ออายุเป็นเคสปี ${y1}</button>`}</div></div>`;
+    document.body.appendChild(host); const done=v=>{host.remove(); res(v)};
+    $('#yrNo').onclick=()=>done(null); $('#yrFix').onclick=()=>done('fix'); if($('#yrNew')) $('#yrNew').onclick=()=>done('renew');
+    host.onkeydown=e=>{if(e.key==='Escape') done(null)}; ($('#yrNew')||$('#yrNo')).focus();
+  });
+}
 function openForm(p,notice){
-  const isNew=!p; const d=p||{team:wide()?PM.teams[0]:me.team,month:'',company:'',products:PM.products[0],status:PM.statuses[0],sales:isSales(me.role)?me.name:'',effDate:'',members:0,estPremium:0,commPct:0.07,insurerQuot:[],probability:0.25,remark:'',insurer:'',nextAction:'',nextDate:addDays(7),reason:'',reasonNote:'',bookingDate:'',history:[]};
+  const isNew=!p?.id, renew=isNew&&!!p?.renewedFrom; const d=p||{team:wide()?PM.teams[0]:me.team,month:'',company:'',products:PM.products[0],status:PM.statuses[0],sales:isSales(me.role)?me.name:'',effDate:'',members:0,estPremium:0,commPct:0.07,insurerQuot:[],probability:0.25,remark:'',insurer:'',nextAction:'',nextDate:addDays(7),reason:'',reasonNote:'',bookingDate:'',lostTo:'',winbackDate:'',history:[]};
   const salesOpts=t=>PM.sales.filter(s=>s.team===t).map(s=>s.name);
   if(!d.sales) d.sales=salesOpts(d.team)[0]||'';
   const hist=(d.history||[]);
-  $('#modalHost').innerHTML=`<div class="modalbg"><div class="modal"><h2>${isNew?'เพิ่ม Prospect':'แก้ไข Prospect '+esc(d.id)}</h2>${notice?`<div class="err">${esc(notice)}</div>`:''}
+  $('#modalHost').innerHTML=`<div class="modalbg"><div class="modal"><h2>${renew?'ต่อจากเคส '+esc(d.renewedFrom)+' เป็นเคสปี '+esc(d.effDate.slice(0,4)):isNew?'เพิ่ม Prospect':'แก้ไข Prospect '+esc(d.id)}</h2>${renew?`<p class="hint" id="rnNote">ตรวจข้อมูลแล้วกดบันทึก ระบบจะสร้างเป็นเคสใหม่ เคส ${esc(d.renewedFrom)} (Eff. Date ${esc(dmy(d.srcEff))}) และยอดของปีนั้นไม่เปลี่ยน</p>${openNote(d.renewedFrom,d.srcEff,d.srcProb,false)}`:''}${!isNew&&(canRenew(d)||d.renewedFrom||d.renewedTo)?`<div class="rnbar">${renewBtns(d)}${d.renewedFrom?`<span class="hint">ต่อจากเคส ${esc(d.renewedFrom)}</span>`:''}${d.renewedTo?`<span class="hint">เคสปีถัดไป: ${esc(d.renewedTo)}</span>`:''}</div>`:''}${notice?`<div class="err">${esc(notice)}</div>`:''}
    <form class="grid" id="fm" autocomplete="off"><div class="sect">ข้อมูลลูกค้า</div>
     <div class="f"><label>Team</label>${wide()?`<select name="team">${PM.teams.map(t=>`<option ${t===d.team?'selected':''}>${esc(t)}</option>`).join('')}</select>`:`<input class="ro" value="${esc(d.team)}" disabled>`}</div>
     <div class="f"><label>Sales</label>${isSales(me.role)?`<input class="ro" value="${esc(d.sales)}" disabled>`:`<select name="sales" id="salesSel">${salesOpts(d.team).map(s=>`<option ${s===d.sales?'selected':''}>${esc(s)}</option>`).join('')}</select>`}</div>
@@ -430,6 +506,8 @@ function openForm(p,notice){
     <div class="f"><label>FC Prem / FC Comm. (อัตโนมัติ)</label><input class="ro" id="fc" disabled></div>
     <div class="f hide" id="reasonBox"><label id="reasonLabel">เหตุผล *</label><select name="reason"></select></div>
     <div class="f two hide" id="noteBox"><label>ระบุเหตุผล (อื่นๆ) *</label><input name="reasonNote" maxlength="200" placeholder="อื่นๆ คืออะไร เช่น ลูกค้าควบรวมกิจการ" value="${esc(d.reasonNote||'')}"></div>
+    <div class="f two hide" id="lostBox"><label>ย้ายไป Broker ไหน (ถ้าทราบ)</label><input name="lostTo" maxlength="200" placeholder="ชื่อ Broker หรือบริษัทที่ลูกค้าย้ายไป" value="${esc(d.lostTo||'')}"></div>
+    <div class="f hide" id="winBox"><label>วันตามกลับ (ถ้าต้องการ)</label>${dateBox('winbackDate',d.winbackDate||'','วันตามกลับ')}</div>
     <div class="f two" id="nextBox"><label>งานที่ต้องทำต่อ (Next action)</label><input name="nextAction" maxlength="200" placeholder="เช่น โทรติดตามใบเสนอราคา" value="${esc(d.nextAction)}"></div>
     <div class="f" id="nextDateBox"><label id="nextDateLabel">วันติดตามครั้งถัดไป</label>${dateBox('nextDate',d.nextDate,'วันติดตาม')}</div>
     <div class="f hide" id="insBox"><label>Insurer ที่ปิดการขาย *</label><select name="insurer"><option value="">—</option>${withCur(PM.insurers,d.insurer,d.insurerQuot||[]).map(i=>`<option ${i===d.insurer?'selected':''}>${esc(i)}</option>`).join('')}</select></div>
@@ -453,16 +531,19 @@ function openForm(p,notice){
     $('#noteBox').classList.toggle('hide',!needReason||fm.reason.value!==OTHER);
     $('#nextBox').classList.toggle('hide',!tracked); $('#nextDateBox').classList.toggle('hide',!tracked);
     $('#nextDateLabel').textContent=pr<0?'วันทบทวน (กลับมาดูอีกครั้ง)':'วันติดตามครั้งถัดไป';
-    $('#insBox').classList.toggle('hide',pr!==1); $('#bookBox').classList.toggle('hide',pr!==1)};
+    $('#insBox').classList.toggle('hide',pr!==1); $('#bookBox').classList.toggle('hide',pr!==1);
+    $('#lostBox').classList.toggle('hide',pr!==0); $('#winBox').classList.toggle('hide',pr!==0)};
   fm.oninput=fm.onchange=recalc; fillReason(d.probability); recalc();
   fm.probability.addEventListener('change',()=>{const pr=+fm.probability.value; if(pr===0||pr<0){fm.reason.value='';fillReason(pr)}
     if(pr===0||pr===1) setDate(fm,'nextDate',fm.nextDate.value);   // ช่องถูกซ่อน: ทิ้งข้อความวันที่ที่พิมพ์ค้าง ไม่ให้กันการบันทึก
     if(pr!==1) setDate(fm,'bookingDate',fm.bookingDate.value);
+    if(pr!==0) setDate(fm,'winbackDate',fm.winbackDate.value);
     if(pr!==0&&pr!==1&&!fm.nextDate.value) setDate(fm,'nextDate',addDays(7)); prevProb=pr; recalc()});
   if(fm.team) fm.team.onchange=()=>{$('#salesSel').innerHTML=salesOpts(fm.team.value).map(s=>`<option>${esc(s)}</option>`).join('')};
   wireDates(fm,(name,v)=>{if(name==='effDate'&&!fm.month.value) fm.month.value=String(+v.slice(5,7))});
   $('#cancel').onclick=()=>$('#modalHost').innerHTML='';
   if(!isNew) remarkCal(d.id);
+  document.querySelectorAll('.rnbar button').forEach(b=>b.onclick=()=>b.dataset.renew?openForm(renewDraft(d)):lostForm(d));
   $('#save').onclick=async()=>{
     const pr=+fm.probability.value;
     if(!fm.reportValidity()) return;
@@ -470,8 +551,13 @@ function openForm(p,notice){
     if((pr===0||pr<0)&&fm.reason.value===OTHER&&!fm.reasonNote.value.trim()){$('#fe').textContent='กรุณาระบุเหตุผล (อื่นๆ)'; alertBox('กรุณาใส่เหตุผล','เลือกเหตุผล "อื่นๆ" ต้องระบุด้วยว่าคืออะไร จึงจะบันทึกได้',fm.reasonNote); return}
     if(pr===1&&!fm.insurer.value){$('#fe').textContent='เมื่อเลือก 100% (Won) ต้องเลือก Insurer ที่ปิดการขาย'; alertBox('ยังบันทึกไม่ได้','เปลี่ยนเป็น Won ต้องเลือก Insurer ที่ปิดการขายก่อนบันทึก',fm.insurer); return}
     if(pr===1&&!fm.bookingDate.value){$('#fe').textContent='เมื่อเลือก 100% (Won) ต้องใส่ Bookingdate'; alertBox('กรุณาใส่ Bookingdate','เปลี่ยนเป็น Won ต้องใส่ Bookingdate (วัน/เดือน/ปี) จึงจะบันทึกได้',fm.querySelector('[data-dt=bookingDate]')); return}
+    if(!isNew&&d.effDate&&fm.effDate.value&&fm.effDate.value.slice(0,4)>d.effDate.slice(0,4)){
+      const a=await yearPopup(d,fm.effDate.value); if(!a) return;
+      if(a==='renew') return openForm({...renewDraft(d,fm.effDate.value),team:fm.team?.value??d.team,sales:fm.sales?.value??d.sales,company:fm.company.value,companyEn:fm.companyEn.value,addressTh:fm.addressTh.value,addressEn:fm.addressEn.value,businessType:fm.businessType.value,
+        contactTh:fm.contactTh.value,contactEn:fm.contactEn.value,tel:fm.tel.value,mobile:fm.mobile.value,taxId:fm.taxId.value,products:fm.products.value,members:+fm.members.value||0,estPremium:+fm.estPremium.value||0,commPct:(+fm.commPct.value||0)/100});
+    }
     let confirmDup=false;
-    const idCh=isNew||fm.company.value.trim()!==(d.company||'')||fm.companyEn.value.trim()!==(d.companyEn||'')||fm.taxId.value.trim()!==(d.taxId||'');
+    const idCh=renew?false:isNew||fm.company.value.trim()!==(d.company||'')||fm.companyEn.value.trim()!==(d.companyEn||'')||fm.taxId.value.trim()!==(d.taxId||'');
     if(idCh){ const qd=new URLSearchParams({company:fm.company.value,companyEn:fm.companyEn.value,taxId:fm.taxId.value,exclude:isNew?'':d.id,team:fm.team?.value??d.team});
       const dup=(await api('/api/prospects/check-duplicate?'+qd)).data||{}; const dm=dup.matches||[];
       if(dm.length){ if(!await dupPopup(dm,dup.block,{th:fm.company.value.trim(),en:fm.companyEn.value.trim()})) return; confirmDup=true } }
@@ -479,7 +565,8 @@ function openForm(p,notice){
       contactTh:fm.contactTh.value,contactEn:fm.contactEn.value,tel:fm.tel.value,mobile:fm.mobile.value,taxId:fm.taxId.value,effDate:fm.effDate.value,products:fm.products.value,status:fm.status.value,
       members:+fm.members.value||0,estPremium:+fm.estPremium.value||0,commPct:(+fm.commPct.value||0)/100,probability:pr,
       insurerQuot:[...fm.querySelectorAll('[name=iq]:checked')].map(x=>x.value),insurer:fm.insurer.value,remark:fm.remark.value,
-      nextAction:fm.nextAction.value,nextDate:fm.nextDate.value,reason:(pr===0||pr<0)?fm.reason.value:null,reasonNote:(pr===0||pr<0)&&fm.reason.value===OTHER?fm.reasonNote.value:'',bookingDate:pr===1?fm.bookingDate.value:''};
+      nextAction:fm.nextAction.value,nextDate:fm.nextDate.value,reason:(pr===0||pr<0)?fm.reason.value:null,reasonNote:(pr===0||pr<0)&&fm.reason.value===OTHER?fm.reasonNote.value:'',bookingDate:pr===1?fm.bookingDate.value:'',lostTo:pr===0?fm.lostTo.value:'',winbackDate:pr===0?fm.winbackDate.value:''};
+    if(renew) body.renewedFrom=d.renewedFrom;
     if(!isNew) body.updatedAt=d.updatedAt??'';
     body.confirmDup=confirmDup;
     const send=()=>isNew?api('/api/prospects','POST',body):api('/api/prospects/'+encodeURIComponent(d.id),'PUT',body);
