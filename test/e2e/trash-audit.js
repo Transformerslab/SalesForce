@@ -60,6 +60,8 @@ const btab = async (page, t) => { await page.click(`#btabs [data-bt="${t}"]`); a
     let txt = await page.textContent('#adm');
     ok(txt.includes('บริษัท แอดมินเพิ่ม จำกัด') && txt.includes('P7 Admin'), 'ดีลที่ถูกลบ: แสดงดีลและผู้ลบ');
     await page.screenshot({ path: SHOT + '/admin-trash.png', fullPage: true });
+    for (const w of [1024, 390]) { await page.setViewportSize({ width: w, height: 800 }); const x = await page.locator('#adm [data-restore]').first().boundingBox(); ok(x && x.x >= 0 && x.x + x.width <= w, `ดีลที่ถูกลบ: จอกว้าง ${w} เห็นปุ่มกู้คืนโดยไม่ต้องเลื่อนตาราง`); }
+    await page.screenshot({ path: SHOT + '/trash-390.png' }); await page.setViewportSize({ width: 1400, height: 900 });
     await page.click(`#adm [data-restore="${pid}"]`); await wait(2000);
     txt = await page.textContent('#adm');
     ok(!txt.includes('บริษัท แอดมินเพิ่ม จำกัด'), 'กู้คืนแล้วหายจากรายการดีลที่ถูกลบ');
@@ -81,6 +83,8 @@ const btab = async (page, t) => { await page.click(`#btabs [data-bt="${t}"]`); a
     ok(found, 'Audit: แก้ EST Premium แสดง 500 → 900');
     ok(await page.$('#bkDl') !== null, 'Admin: มีปุ่มสำรองข้อมูล');
     await page.screenshot({ path: SHOT + '/admin-audit.png', fullPage: false });
+    await page.locator('#adm tr', { hasText: 'DELETE_PROSPECT' }).locator('[data-t="trash"]').first().click(); await page.waitForSelector('#trmsg', { state: 'attached' });
+    ok(await page.locator('.tabs [data-t="trash"].on').count() === 1, 'Audit: ปุ่ม "ไปหน้ากู้คืน" พาไปแท็บดีลที่ถูกลบ');
 
     // Budget: เห็นทุกทีม แก้ไม่ได้ + รวมยอดตาม SM
     await go(page, 'budget');
